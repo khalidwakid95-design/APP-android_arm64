@@ -1,0 +1,73 @@
+name: Build SA Groups Blender APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/sa-build.yml'
+      - 'OBlender/app/**'
+      - 'OBlender/OBLFiles/**'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        run: |
+          mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
+          wget -q "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -O /tmp/cmdline-tools.zip
+          unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools/latest/"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+
+      - name: Accept SDK licenses and install platform/build-tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-30" "platforms;android-36" "build-tools;30.0.3" "build-tools;34.0.0"
+
+      - name: Download original Mali-fixed APK (for prebuilt libblender.so)
+        uses: actions/download-artifact@v4
+        with:
+          name: blender-android-apk
+          repository: dexapex377-coder/APP-android_arm64
+          run-id: 44424649301
+          github-token: ${{ secrets.GH_PAT }}
+          path: /tmp/orig-apk
+
+      - name: Extract prebuilt libblender.so from original APK
+        run: |
+          APK=$(find /tmp/orig-apk -name "*.apk" -type f | head -1)
+          echo "Found original APK: $APK"
+          test -n "$APK"
+          mkdir -p OBlender/app/src/main/jniLibs/arm64-v8a
+          unzip -o -j "$APK" "lib/arm64-v8a/libblender.so" -d OBlender/app/src/main/jniLibs/arm64-v8a/
+          ls -lh OBlender/app/src/main/jniLibs/arm64-v8a/libblender.so
+
+      - name: Build release APK
+        working-directory: OBlender
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease -x :app:checkReleaseAarMetadata -x :app:checkDebugAarMetadata --no-daemon
+
+      - name: Verify APK and upload artifact
+        run: |
+          APK=$(find OBlender/app/build/outputs/apk/release -name "*.apk" -type f | head -1)
+          echo "Built APK: $APK"
+          ls -lh "$APK"
+          test -n "$APK"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-sa-groups-apk
+          path: OBlender/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

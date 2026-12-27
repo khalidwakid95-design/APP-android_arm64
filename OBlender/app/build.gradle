@@ -13,14 +13,12 @@ android {
         applicationId "com.epai.oblender"
         minSdk 28
         targetSdk 36
-        versionCode 2
-        versionName "0.0.3"
+        versionCode 3
+        versionName "0.0.4-sa"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        externalNativeBuild {
-            cmake {
-                abiFilters "arm64-v8a"
-            }
+        ndk {
+            abiFilters "arm64-v8a"
         }
     }
 
@@ -41,12 +39,8 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
-    externalNativeBuild {
-        cmake {
-            path "src/main/cpp/CMakeLists.txt"
-            version "3.10.2"
-        }
-    }
+    // Native libblender.so is reused from the matching Mali-fixed release build;
+    // this build only changes the Java/Kotlin UI and bundled startup assets.
     buildFeatures {
         compose true
     }
@@ -57,7 +51,6 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    ndkVersion '21.4.7075529'
 	packagingOptions {
         pickFirst 'lib/arm64-v8a/libboostiostreams.so'
         pickFirst 'lib/arm64-v8a/libboostlocale.so'

@@ -7,6 +7,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
@@ -15,11 +18,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -31,11 +36,15 @@ import com.epai.oblfiles.InstallOBLFiles
 class LauncherActivity : ComponentActivity() {
     companion object {
         private const val TAG = "OBL.Launcher"
+        private const val SPLASH_MIN_MS = 1500L
     }
 
     private var homePath: String = ""
     private var configPath: String = ""
-    private val pathsReady = mutableStateOf(false)
+    private var pathsReady: Boolean = false
+    private var launched: Boolean = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val startedAt = SystemClock.elapsedRealtime()
 
     private val storagePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -61,24 +70,39 @@ class LauncherActivity : ComponentActivity() {
         if (fromIntent != null && fromIntent.hasExtra("HomePath")) {
             homePath = fromIntent.getStringExtra("HomePath") ?: ""
             configPath = fromIntent.getStringExtra("ConfigPath") ?: ""
-            pathsReady.value = true
+            pathsReady = true
             Log.d(TAG, "paths from intent: home=$homePath config=$configPath")
         }
 
         setContent {
-            MainContent()
+            SplashContent()
         }
 
-        if (!pathsReady.value) {
+        if (pathsReady) {
+            scheduleLaunch()
+        } else {
             checkAndProceed()
         }
     }
 
-    private fun hasPathsFromIntent(): Boolean {
-        return pathsReady.value
+    override fun onResume() {
+        super.onResume()
+        // If the user grants storage permission from system settings, proceed automatically.
+        if (!pathsReady && !launched && checkStoragePermission()) {
+            installOBLFiles()
+        }
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     private fun onPermissionResult() {
+        if (pathsReady) {
+            scheduleLaunch()
+            return
+        }
         if (checkStoragePermission()) {
             Log.d(TAG, "permission granted after request")
             installOBLFiles()
@@ -118,27 +142,37 @@ class LauncherActivity : ComponentActivity() {
     }
 
     private fun installOBLFiles() {
+        if (pathsReady) {
+            scheduleLaunch()
+            return
+        }
         Log.d(TAG, "installing OBL files")
         try {
             val installOBLFiles = InstallOBLFiles()
             val oblFilePath = installOBLFiles.installOBLFiles(this)
             homePath = oblFilePath.mStringHomePath
             configPath = oblFilePath.mStringConfigPath
-            pathsReady.value = true
+            pathsReady = true
             Log.d(TAG, "installed: home=$homePath config=$configPath")
+            scheduleLaunch()
         } catch (e: Exception) {
             Log.e(TAG, "installOBLFiles failed", e)
             Toast.makeText(this, "Failed to install files: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
+    private fun scheduleLaunch() {
+        if (launched) return
+        val elapsed = SystemClock.elapsedRealtime() - startedAt
+        val delay = (SPLASH_MIN_MS - elapsed).coerceAtLeast(0L)
+        mainHandler.postDelayed({ launchBlender() }, delay)
+    }
+
     private fun launchBlender() {
+        if (launched || isFinishing || isDestroyed) return
+        if (!pathsReady) return
+        launched = true
         Log.d(TAG, "launchBlender() called, home='$homePath' config='$configPath'")
-        if (!pathsReady.value) {
-            Log.e(TAG, "paths not ready, cannot launch")
-            Toast.makeText(this, "Still initializing...", Toast.LENGTH_SHORT).show()
-            return
-        }
         try {
             val intent = Intent(this, OBLNativeActivity::class.java).apply {
                 putExtra("HomePath", homePath)
@@ -148,39 +182,42 @@ class LauncherActivity : ComponentActivity() {
             startActivity(intent)
             finish()
         } catch (e: Exception) {
+            launched = false
             Log.e(TAG, "launchBlender failed", e)
         }
     }
 
     @Composable
-    private fun MainContent() {
-        val ready by pathsReady
+    private fun SplashContent() {
         MaterialTheme(
             colorScheme = darkColorScheme(
                 primary = Color(0xFFFF9800),
-                secondary = Color(0xFF80CBC4),
-                background = Color(0xFF121212),
-                surface = Color(0xFF1E1E1E),
+                background = Color(0xFF0B0F14),
+                surface = Color(0xFF121821),
                 onPrimary = Color.White,
-                onSecondary = Color.Black,
                 onBackground = Color.White,
                 onSurface = Color.White,
             )
         ) {
-            LauncherScreen(
-                onLaunchBlender = { launchBlender() },
-                pathsReady = ready
-            )
+            SplashScreen()
         }
     }
 }
 
 @Composable
-private fun LauncherScreen(onLaunchBlender: () -> Unit, pathsReady: Boolean) {
+private fun SplashScreen() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF0B0F14),
+                        Color(0xFF111B26),
+                        Color(0xFF0B0F14),
+                    )
+                )
+            ),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -191,84 +228,28 @@ private fun LauncherScreen(onLaunchBlender: () -> Unit, pathsReady: Boolean) {
                 .padding(horizontal = 32.dp)
         ) {
             Text(
-                text = "Blender",
-                fontSize = 52.sp,
+                text = "Produced By SA Groups",
+                fontSize = 42.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFFFF9800),
+                color = Color.White,
                 textAlign = TextAlign.Center,
+                letterSpacing = 1.5.sp,
             )
-            Text(
-                text = "on Android",
-                fontSize = 22.sp,
-                color = Color.White.copy(alpha = 0.7f),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(bottom = 40.dp)
-            )
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = Color(0xFF1E1E1E)
-                )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Blender 3.6.22",
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = "3D Creation Suite",
-                        fontSize = 16.sp,
-                        color = Color.White.copy(alpha = 0.6f),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                    if (!pathsReady) {
-                        Text(
-                            text = "Requesting storage permission...",
-                            fontSize = 14.sp,
-                            color = Color(0xFFFF9800),
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(top = 12.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(48.dp))
-
-            Button(
-                onClick = {
-                    Log.d("OBL.Launcher", "Button clicked, pathsReady=$pathsReady")
-                    onLaunchBlender()
-                },
+            Spacer(modifier = Modifier.height(18.dp))
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp),
-                shape = RoundedCornerShape(16.dp),
-                enabled = pathsReady,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFFF9800),
-                    contentColor = Color.White,
-                    disabledContainerColor = Color(0xFF555555),
-                    disabledContentColor = Color(0xFF999999),
-                ),
-            ) {
-                Text(
-                    text = "Launch Blender",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+                    .width(140.dp)
+                    .height(3.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color(0xFFFF9800),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
         }
     }
 }

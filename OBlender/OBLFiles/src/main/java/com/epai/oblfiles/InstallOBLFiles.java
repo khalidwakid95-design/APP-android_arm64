@@ -11,6 +11,66 @@ import java.io.OutputStream;
 
 public class InstallOBLFiles {
     private final String TAG="InstallOBLFiles";
+    private static final String AUTOSAVE_GUARD_ASSET="autosave_guard/obl_autosave_guard.py";
+    private static final String AUTOSAVE_GUARD_REL=".config/blender/3.6/scripts/startup/obl_autosave_guard.py";
+
+    private boolean copyAssetOverwrite(AssetManager theAssetMgr,
+                                       String thePathFrom,
+                                       String thePathTo) {
+        InputStream aStreamIn = null;
+        OutputStream aStreamOut = null;
+        String tmpPath = thePathTo + ".tmp";
+        try {
+            File aFileTo = new File(thePathTo);
+            File aParent = aFileTo.getParentFile();
+            if (aParent != null && !aParent.exists()) {
+                aParent.mkdirs();
+            }
+            aStreamIn = theAssetMgr.open(thePathFrom);
+            aStreamOut = new FileOutputStream(tmpPath);
+            FileUtils.copyStreamContent(aStreamIn, aStreamOut);
+            aStreamOut.flush();
+            aStreamOut.close();
+            aStreamOut = null;
+            aStreamIn.close();
+            aStreamIn = null;
+            File aTmpFile = new File(tmpPath);
+            if (aFileTo.exists()) {
+                aFileTo.delete();
+            }
+            if (!aTmpFile.renameTo(aFileTo)) {
+                InputStream fallbackIn = theAssetMgr.open(thePathFrom);
+                OutputStream fallbackOut = new FileOutputStream(aFileTo);
+                FileUtils.copyStreamContent(fallbackIn, fallbackOut);
+                fallbackIn.close();
+                fallbackOut.flush();
+                fallbackOut.close();
+                aTmpFile.delete();
+            }
+            Log.i(TAG,"autosave guard copied "+thePathFrom+" -> "+thePathTo);
+            return true;
+        } catch (Exception theError) {
+            theError.printStackTrace();
+            if (aStreamIn != null) { try { aStreamIn.close(); } catch (Exception ignored) {} }
+            if (aStreamOut != null) { try { aStreamOut.close(); } catch (Exception ignored) {} }
+            new File(tmpPath).delete();
+            return false;
+        }
+    }
+
+    private void installAutosaveGuard(Context context, AssetManager assetManager, String homePath) {
+        try {
+            File userGuard = new File(homePath, AUTOSAVE_GUARD_REL);
+            copyAssetOverwrite(assetManager, AUTOSAVE_GUARD_ASSET, userGuard.getAbsolutePath());
+
+            // Also seed the app-private Blender system scripts/startup directory as a fallback.
+            File systemStartup = new File(context.getFilesDir(), "scripts/startup");
+            File systemGuard = new File(systemStartup, "obl_autosave_guard.py");
+            copyAssetOverwrite(assetManager, AUTOSAVE_GUARD_ASSET, systemGuard.getAbsolutePath());
+        } catch (Exception e) {
+            Log.e(TAG, "installAutosaveGuard failed", e);
+        }
+    }
     private boolean copyAsset(AssetManager theAssetMgr,
                               String thePathFrom,
                               String thePathTo) {
@@ -81,6 +141,8 @@ public class InstallOBLFiles {
         {
             //  创建home文件夹
             oblFilePath.mStringHomePath=FileUtils.getExternStorageDir(context,"")+ File.separator;
+            //  Always install/update the baked-in autosave/resume guard.
+            installAutosaveGuard(context, assetManager, oblFilePath.mStringHomePath);
 
             String[] stringsAppRootFilesFolders = {
                     "examples","Desktop","Documents","Downloads","Music","Pictures","Videos"
