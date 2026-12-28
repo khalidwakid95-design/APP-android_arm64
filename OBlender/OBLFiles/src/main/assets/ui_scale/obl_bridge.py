@@ -49,11 +49,12 @@ def _fallback_save():
 
 
 def _save_now(reason="background"):
-    hook = None
-    try:
-        hook = bpy.app.driver_namespace.get("obl_guard_save_now")
-    except Exception:
-        hook = None
+    hook = getattr(bpy, "_obl_guard_save_now", None)
+    if not callable(hook):
+        try:
+            hook = bpy.app.driver_namespace.get("obl_guard_save_now")
+        except Exception:
+            hook = None
     if callable(hook):
         try:
             ok = hook(reason)

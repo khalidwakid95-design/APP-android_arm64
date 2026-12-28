@@ -180,12 +180,12 @@ public class InstallOBLFiles {
 
     /**
      * Rewrites userpref.blend before Blender starts:
-     * - UserDef.ui_scale -> 0.85 (stops first-frame zoom)
+     * - UserDef.ui_scale -> 0.85 only for the first SA migration (user changes persist later)
      * - USER_SPLASH_DISABLE bit (no Blender splash on every restart)
      * - render/filebrowser display type -> Maximized Area (no unclosable windows)
      * Compressed/unknown prefs are replaced with the bundled normalized defaults.
      */
-    private void patchPrefsUiScale(AssetManager assetManager, File prefFile) {
+    private void patchPrefsUiScale(AssetManager assetManager, File prefFile, boolean forceUiScale) {
         byte[] data;
         try {
             data = readAllBytes(prefFile);
@@ -218,7 +218,7 @@ public class InstallOBLFiles {
                         found = true;
                         boolean changed = false;
                         StringBuilder what = new StringBuilder();
-                        if (Math.abs(cur - UI_SCALE_TARGET) > 0.0005f) {
+                        if (forceUiScale && Math.abs(cur - UI_SCALE_TARGET) > 0.0005f) {
                             writeFloatLE(data, uiOff, UI_SCALE_TARGET);
                             changed = true;
                             what.append(" ui_scale ").append(cur).append("->").append(UI_SCALE_TARGET);
@@ -284,9 +284,14 @@ public class InstallOBLFiles {
         }
         try {
             File userScript = new File(homePath, UI_SCALE_SCRIPT_REL);
-            copyAssetOverwrite(assetManager, UI_SCALE_SCRIPT_ASSET, userScript.getAbsolutePath());
             File systemStartup = new File(context.getFilesDir(), "scripts/startup");
             File systemScript = new File(systemStartup, "obl_ui_scale.py");
+            // True on every launch after our SA build was installed once. Existing
+            // devices already had their legacy ui_scale normalized then; from now on
+            // the user's own saved interface scale must be respected.
+            boolean hadSaScripts = userScript.exists() || systemScript.exists();
+
+            copyAssetOverwrite(assetManager, UI_SCALE_SCRIPT_ASSET, userScript.getAbsolutePath());
             copyAssetOverwrite(assetManager, UI_SCALE_SCRIPT_ASSET, systemScript.getAbsolutePath());
             // Bridge used by native creator.cc for Java -> Python dispatch on background.
             File bridgeScript = new File(homePath, BRIDGE_REL);
@@ -298,7 +303,7 @@ public class InstallOBLFiles {
                 copyAssetOverwrite(assetManager, DEFAULT_PREFS_ASSET, prefFile.getAbsolutePath());
                 return;
             }
-            patchPrefsUiScale(assetManager, prefFile);
+            patchPrefsUiScale(assetManager, prefFile, !hadSaScripts);
         } catch (Exception e) {
             Log.e(TAG, "ensureUiScale failed", e);
         }

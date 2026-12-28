@@ -132,6 +132,17 @@ def _save_now(reason="background"):
         return False
 
 
+def _publish_hook():
+    try:
+        setattr(bpy, "_obl_guard_save_now", _save_now)
+    except Exception:
+        pass
+    try:
+        bpy.app.driver_namespace["obl_guard_save_now"] = _save_now
+    except Exception:
+        pass
+
+
 def _try_recover():
     _state["tries"] += 1
     try:
@@ -153,6 +164,7 @@ def _try_recover():
             bpy.ops.wm.open_mainfile(filepath=AUTOSAVE, load_ui=True, use_scripts=False)
         finally:
             _state["busy"] = False
+        _publish_hook()
         _state["dirty"] = False
         _state["last_save"] = time.time()
         _state["recover"] = False
@@ -195,10 +207,7 @@ def _start():
     if _already_active():
         _log("another guard already active; skipping duplicate (%s)" % __file__)
         return
-    try:
-        bpy.app.driver_namespace["obl_guard_save_now"] = _save_now
-    except Exception:
-        pass
+    _publish_hook()
     try:
         os.makedirs(ADIR, exist_ok=True)
     except Exception:
