@@ -18,12 +18,23 @@ public class InstallOBLFiles {
     private static final String AUTOSAVE_GUARD_REL = ".config/blender/3.6/scripts/startup/obl_autosave_guard.py";
     private static final String UI_SCALE_SCRIPT_ASSET = "ui_scale/obl_ui_scale.py";
     private static final String UI_SCALE_SCRIPT_REL = ".config/blender/3.6/scripts/startup/obl_ui_scale.py";
+    private static final String BRIDGE_ASSET = "ui_scale/obl_bridge.py";
+    private static final String BRIDGE_REL = "obl_bridge.py";
     private static final String DEFAULT_PREFS_ASSET = "ui_scale/userpref.blend";
     private static final String USER_PREFS_REL = ".config/blender/3.6/config/userpref.blend";
     /** Fixed interface scale (physical UI size relative to Blender's default 100%). */
     private static final float UI_SCALE_TARGET = 0.85f;
-    /** Byte offset of UserDef.ui_scale inside the USER block (Blender 3.6 arm64). */
+    /** Byte offsets inside the USER block (Blender 3.6.22 arm64). */
     private static final int USERDEF_UI_SCALE_OFFSET = 8520;
+    private static final int USERDEF_UIFLAG_OFFSET = 8484;
+    private static final int USERDEF_RENDER_DISPLAY_OFFSET = 12114;
+    private static final int USERDEF_FILEBROWSER_DISPLAY_OFFSET = 12115;
+    /** eUserDef.uiflag bit: disable Blender's own startup splash screen. */
+    private static final int USER_SPLASH_DISABLE_BIT = 1 << 27;
+    /** USER_RENDER_DISPLAY_SCREEN = Maximized Area (not new window). */
+    private static final int RENDER_DISPLAY_MAXIMIZED = 1;
+    /** USER_TEMP_SPACE_DISPLAY_FULLSCREEN (identifier SCREEN) = Maximized Area. */
+    private static final int FILEBROWSER_DISPLAY_MAXIMIZED = 0;
 
     private boolean copyAssetOverwrite(AssetManager theAssetMgr,
                                        String thePathFrom,
@@ -112,12 +123,19 @@ public class InstallOBLFiles {
         return Float.intBitsToFloat((int) readUInt32LE(b, off));
     }
 
-    private static void writeFloatLE(byte[] b, int off, float v) {
-        int bits = Float.floatToRawIntBits(v);
+    private static int readIntLE(byte[] b, int off) {
+        return (int) readUInt32LE(b, off);
+    }
+
+    private static void writeIntLE(byte[] b, int off, int bits) {
         b[off] = (byte) (bits & 0xFF);
         b[off + 1] = (byte) ((bits >>> 8) & 0xFF);
         b[off + 2] = (byte) ((bits >>> 16) & 0xFF);
         b[off + 3] = (byte) ((bits >>> 24) & 0xFF);
+    }
+
+    private static void writeFloatLE(byte[] b, int off, float v) {
+        writeIntLE(b, off, Float.floatToRawIntBits(v));
     }
 
     private static boolean writeFileAtomic(File file, byte[] data) {
@@ -161,10 +179,11 @@ public class InstallOBLFiles {
     }
 
     /**
-     * Rewrites UserDef.ui_scale inside userpref.blend to {@link #UI_SCALE_TARGET}.
-     * Blender loads the prefs before any startup script runs, so patching the file
-     * here is what stops the "first frame zoomed" behaviour. Compressed/unknown
-     * prefs are replaced with the bundled default prefs (already at 0.85).
+     * Rewrites userpref.blend before Blender starts:
+     * - UserDef.ui_scale -> 0.85 (stops first-frame zoom)
+     * - USER_SPLASH_DISABLE bit (no Blender splash on every restart)
+     * - render/filebrowser display type -> Maximized Area (no unclosable windows)
+     * Compressed/unknown prefs are replaced with the bundled normalized defaults.
      */
     private void patchPrefsUiScale(AssetManager assetManager, File prefFile) {
         byte[] data;
@@ -190,20 +209,47 @@ public class InstallOBLFiles {
                 break;
             }
             if ("USER".equals(code)) {
-                if (size > USERDEF_UI_SCALE_OFFSET + 4) {
-                    int off = dataOff + USERDEF_UI_SCALE_OFFSET;
-                    float cur = readFloatLE(data, off);
+                int needed = Math.max(USERDEF_UI_SCALE_OFFSET + 4,
+                        Math.max(USERDEF_UIFLAG_OFFSET + 4, USERDEF_RENDER_DISPLAY_OFFSET + 2));
+                if (size > needed) {
+                    int uiOff = dataOff + USERDEF_UI_SCALE_OFFSET;
+                    float cur = readFloatLE(data, uiOff);
                     if (cur >= 0.25f && cur <= 4.0f) {
                         found = true;
+                        boolean changed = false;
+                        StringBuilder what = new StringBuilder();
                         if (Math.abs(cur - UI_SCALE_TARGET) > 0.0005f) {
-                            writeFloatLE(data, off, UI_SCALE_TARGET);
+                            writeFloatLE(data, uiOff, UI_SCALE_TARGET);
+                            changed = true;
+                            what.append(" ui_scale ").append(cur).append("->").append(UI_SCALE_TARGET);
+                        }
+                        int flagOff = dataOff + USERDEF_UIFLAG_OFFSET;
+                        int uiflag = readIntLE(data, flagOff);
+                        if ((uiflag & USER_SPLASH_DISABLE_BIT) == 0) {
+                            writeIntLE(data, flagOff, uiflag | USER_SPLASH_DISABLE_BIT);
+                            changed = true;
+                            what.append(" splash->off");
+                        }
+                        int renderOff = dataOff + USERDEF_RENDER_DISPLAY_OFFSET;
+                        int fbOff = dataOff + USERDEF_FILEBROWSER_DISPLAY_OFFSET;
+                        if (data[renderOff] != RENDER_DISPLAY_MAXIMIZED) {
+                            what.append(" render_display ").append(data[renderOff]).append("->").append(RENDER_DISPLAY_MAXIMIZED);
+                            data[renderOff] = (byte) RENDER_DISPLAY_MAXIMIZED;
+                            changed = true;
+                        }
+                        if (data[fbOff] != FILEBROWSER_DISPLAY_MAXIMIZED) {
+                            what.append(" filebrowser_display ").append(data[fbOff]).append("->").append(FILEBROWSER_DISPLAY_MAXIMIZED);
+                            data[fbOff] = (byte) FILEBROWSER_DISPLAY_MAXIMIZED;
+                            changed = true;
+                        }
+                        if (changed) {
                             if (writeFileAtomic(prefFile, data)) {
-                                Log.i(TAG, "userpref ui_scale " + cur + " -> " + UI_SCALE_TARGET);
+                                Log.i(TAG, "userpref patched:" + what);
                             } else {
                                 Log.w(TAG, "could not write patched userpref");
                             }
                         } else {
-                            Log.i(TAG, "userpref ui_scale already " + UI_SCALE_TARGET);
+                            Log.i(TAG, "userpref already normalized");
                         }
                     }
                 }
@@ -227,8 +273,9 @@ public class InstallOBLFiles {
     /**
      * Bakes the UI-scale fix into the app:
      * - seeds userpref.blend if it is missing;
-     * - normalizes saved ui_scale to 0.85 before Blender starts;
-     * - installs a startup script that re-applies 0.85 at runtime as a safety net.
+     * - normalizes saved ui_scale and temporary-editor/splash prefs before Blender starts;
+     * - installs startup scripts that re-apply the same settings at runtime;
+     * - installs obl_bridge.py so Android onPause can request an immediate autosave.
      * Safe to call on every launch (idempotent).
      */
     public void ensureUiScale(Context context, AssetManager assetManager, String homePath) {
@@ -241,6 +288,9 @@ public class InstallOBLFiles {
             File systemStartup = new File(context.getFilesDir(), "scripts/startup");
             File systemScript = new File(systemStartup, "obl_ui_scale.py");
             copyAssetOverwrite(assetManager, UI_SCALE_SCRIPT_ASSET, systemScript.getAbsolutePath());
+            // Bridge used by native creator.cc for Java -> Python dispatch on background.
+            File bridgeScript = new File(homePath, BRIDGE_REL);
+            copyAssetOverwrite(assetManager, BRIDGE_ASSET, bridgeScript.getAbsolutePath());
 
             File prefFile = new File(homePath, USER_PREFS_REL);
             if (!prefFile.exists() || prefFile.length() < 4096) {

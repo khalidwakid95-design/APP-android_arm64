@@ -577,7 +577,22 @@ public class OBLNativeActivity extends NativeActivity
 
     @Override
     protected void onPause() {
-        //  保存运行时资源
+        // Remember when we were backgrounded (used by LauncherActivity to skip
+        // the 1.5s splash on a quick return) and ask Blender's render thread to
+        // write the autosave right now, so a process kill cannot lose progress.
+        try {
+            getSharedPreferences("obl_session", android.content.Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong("last_pause_ms", System.currentTimeMillis())
+                    .commit();
+        } catch (Throwable ignored) {
+        }
+        try {
+            oblDispatch("autosave_now");
+            Log.i("OBL.GUARD", "onPause: queued autosave_now");
+        } catch (Throwable t) {
+            Log.w("OBL.GUARD", "onPause: autosave dispatch failed", t);
+        }
         super.onPause();
     }
 

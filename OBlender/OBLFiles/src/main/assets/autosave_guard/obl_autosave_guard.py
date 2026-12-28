@@ -2,6 +2,7 @@
 # Auto-runs on every Blender launch when installed in <scripts>/startup/obl_autosave_guard.py
 # - Periodically saves a backup copy of the scene to /sdcard/com.epai.oblender/autosave/
 # - On a fresh restart (pristine default cube scene) reopens the last backup automatically
+# - Saves immediately when Android backgrounds the app (Android -> obl_bridge -> save hook)
 import bpy
 import os
 import time
@@ -14,13 +15,13 @@ AUTOSAVE = ADIR + "/last_scene.blend"
 PREV = ADIR + "/last_scene_prev.blend"
 TMP = ADIR + "/last_scene_tmp.blend"
 LOG = ADIR + "/guard.log"
-TICK = 8.0
-MIN_GAP = 15.0
+TICK = 3.0
+MIN_GAP = 6.0
 DEFAULT_NAMES = {"Cube", "Camera", "Light"}
 
 _state = {"dirty": False, "last_save": 0.0, "recover": True, "tries": 0,
           "busy": False, "started": False}
-GUARD_VERSION = "3"
+GUARD_VERSION = "4"
 
 
 def _already_active():
@@ -119,6 +120,18 @@ def _do_save(reason="auto"):
     return ok
 
 
+def _save_now(reason="background"):
+    """Called from Android lifecycle (onPause) through obl_bridge."""
+    try:
+        if _state["busy"]:
+            _log("save_now skipped (%s): busy" % reason)
+            return False
+        return _do_save(reason)
+    except Exception as e:
+        _log("save_now failed (%s): %r" % (reason, e))
+        return False
+
+
 def _try_recover():
     _state["tries"] += 1
     try:
@@ -183,6 +196,10 @@ def _start():
         _log("another guard already active; skipping duplicate (%s)" % __file__)
         return
     try:
+        bpy.app.driver_namespace["obl_guard_save_now"] = _save_now
+    except Exception:
+        pass
+    try:
         os.makedirs(ADIR, exist_ok=True)
     except Exception:
         pass
@@ -195,7 +212,7 @@ def _start():
             pass
     try:
         if not bpy.app.timers.is_registered(_tick):
-            bpy.app.timers.register(_tick, first_interval=2.5, persistent=True)
+            bpy.app.timers.register(_tick, first_interval=2.0, persistent=True)
     except Exception as e:
         _log("timer register failed: %r" % (e,))
     try:

@@ -1,8 +1,9 @@
-# OBL UI Scale Normalizer (SA Groups / Blender 3.6 Android)
+# OBL UI / Android usability normalizer (SA Groups / Blender 3.6 Android)
 # Runs on every Blender launch from <scripts>/startup/obl_ui_scale.py
-# Keeps the interface at a fixed, phone-friendly scale even when the saved
-# userpref.blend contains a bigger (zoomed) ui_scale (e.g. after the DPI
-# override or a previous install saved a different value).
+# - Keeps interface at a fixed phone-friendly scale (0.85)
+# - Opens render result and file browser in the main area (Maximized Area)
+#   instead of separate fullscreen windows that cannot be closed on Android
+# - Hides Blender's internal startup splash so restarts go straight to the scene
 import bpy
 import os
 import time
@@ -41,6 +42,20 @@ def _apply():
         if abs(cur - UI_SCALE) > 0.004:
             view.ui_scale = UI_SCALE
             _log("ui_scale %.3f -> %.3f" % (cur, UI_SCALE))
+        try:
+            if bool(getattr(view, "show_splash", False)):
+                view.show_splash = False
+                _log("show_splash -> False")
+        except Exception as e:
+            _log("show_splash failed: %r" % (e,))
+        for attr in ("render_display_type", "filebrowser_display_type"):
+            try:
+                val = getattr(view, attr, "SCREEN")
+                if val != "SCREEN":
+                    setattr(view, attr, "SCREEN")
+                    _log("%s %r -> 'SCREEN'" % (attr, val))
+            except Exception as e:
+                _log("%s failed: %r" % (attr, e))
         return None
     except Exception as e:
         if _state["tries"] == 1 or _state["tries"] == 20:

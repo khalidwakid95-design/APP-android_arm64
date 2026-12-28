@@ -43,6 +43,7 @@ class LauncherActivity : ComponentActivity() {
     private var configPath: String = ""
     private var pathsReady: Boolean = false
     private var launched: Boolean = false
+    private var warmRestart: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val startedAt = SystemClock.elapsedRealtime()
 
@@ -66,6 +67,9 @@ class LauncherActivity : ComponentActivity() {
 
         ScreenUtils.fullScreen(window)
 
+        warmRestart = isWarmRestart() && checkStoragePermission()
+        Log.d(TAG, "warmRestart=$warmRestart")
+
         val fromIntent = intent
         if (fromIntent != null && fromIntent.hasExtra("HomePath")) {
             homePath = fromIntent.getStringExtra("HomePath") ?: ""
@@ -74,14 +78,27 @@ class LauncherActivity : ComponentActivity() {
             Log.d(TAG, "paths from intent: home=$homePath config=$configPath")
         }
 
-        setContent {
-            SplashContent()
+        if (!warmRestart) {
+            setContent {
+                SplashContent()
+            }
         }
 
         if (pathsReady) {
-            scheduleLaunch()
+            if (warmRestart) launchBlender() else scheduleLaunch()
         } else {
             checkAndProceed()
+        }
+    }
+
+    /** True when the app was recently backgrounded and Android restarted it. */
+    private fun isWarmRestart(): Boolean {
+        return try {
+            val prefs = getSharedPreferences("obl_session", android.content.Context.MODE_PRIVATE)
+            val last = prefs.getLong("last_pause_ms", 0L)
+            last > 0L && System.currentTimeMillis() - last in 0..(30 * 60 * 1000L)
+        } catch (e: Exception) {
+            false
         }
     }
 
@@ -154,7 +171,7 @@ class LauncherActivity : ComponentActivity() {
             configPath = oblFilePath.mStringConfigPath
             pathsReady = true
             Log.d(TAG, "installed: home=$homePath config=$configPath")
-            scheduleLaunch()
+            if (warmRestart) launchBlender() else scheduleLaunch()
         } catch (e: Exception) {
             Log.e(TAG, "installOBLFiles failed", e)
             Toast.makeText(this, "Failed to install files: ${e.message}", Toast.LENGTH_LONG).show()
