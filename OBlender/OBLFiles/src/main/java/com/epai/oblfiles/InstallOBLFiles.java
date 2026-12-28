@@ -4,15 +4,26 @@ import android.content.Context;
 import android.content.res.AssetManager;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 
 public class InstallOBLFiles {
-    private final String TAG="InstallOBLFiles";
-    private static final String AUTOSAVE_GUARD_ASSET="autosave_guard/obl_autosave_guard.py";
-    private static final String AUTOSAVE_GUARD_REL=".config/blender/3.6/scripts/startup/obl_autosave_guard.py";
+    private final String TAG = "InstallOBLFiles";
+    private static final String AUTOSAVE_GUARD_ASSET = "autosave_guard/obl_autosave_guard.py";
+    private static final String AUTOSAVE_GUARD_REL = ".config/blender/3.6/scripts/startup/obl_autosave_guard.py";
+    private static final String UI_SCALE_SCRIPT_ASSET = "ui_scale/obl_ui_scale.py";
+    private static final String UI_SCALE_SCRIPT_REL = ".config/blender/3.6/scripts/startup/obl_ui_scale.py";
+    private static final String DEFAULT_PREFS_ASSET = "ui_scale/userpref.blend";
+    private static final String USER_PREFS_REL = ".config/blender/3.6/config/userpref.blend";
+    /** Fixed interface scale (physical UI size relative to Blender's default 100%). */
+    private static final float UI_SCALE_TARGET = 0.85f;
+    /** Byte offset of UserDef.ui_scale inside the USER block (Blender 3.6 arm64). */
+    private static final int USERDEF_UI_SCALE_OFFSET = 8520;
 
     private boolean copyAssetOverwrite(AssetManager theAssetMgr,
                                        String thePathFrom,
@@ -47,7 +58,7 @@ public class InstallOBLFiles {
                 fallbackOut.close();
                 aTmpFile.delete();
             }
-            Log.i(TAG,"autosave guard copied "+thePathFrom+" -> "+thePathTo);
+            Log.i(TAG, "asset copied " + thePathFrom + " -> " + thePathTo);
             return true;
         } catch (Exception theError) {
             theError.printStackTrace();
@@ -58,31 +69,203 @@ public class InstallOBLFiles {
         }
     }
 
-    private void installAutosaveGuard(Context context, AssetManager assetManager, String homePath) {
+    private void installStartupScripts(Context context, AssetManager assetManager, String homePath) {
         try {
-            File userGuard = new File(homePath, AUTOSAVE_GUARD_REL);
-            copyAssetOverwrite(assetManager, AUTOSAVE_GUARD_ASSET, userGuard.getAbsolutePath());
-
-            // Also seed the app-private Blender system scripts/startup directory as a fallback.
+            String[][] scripts = {
+                    {AUTOSAVE_GUARD_ASSET, AUTOSAVE_GUARD_REL, "obl_autosave_guard.py"},
+                    {UI_SCALE_SCRIPT_ASSET, UI_SCALE_SCRIPT_REL, "obl_ui_scale.py"},
+            };
             File systemStartup = new File(context.getFilesDir(), "scripts/startup");
-            File systemGuard = new File(systemStartup, "obl_autosave_guard.py");
-            copyAssetOverwrite(assetManager, AUTOSAVE_GUARD_ASSET, systemGuard.getAbsolutePath());
+            for (String[] s : scripts) {
+                File userScript = new File(homePath, s[1]);
+                copyAssetOverwrite(assetManager, s[0], userScript.getAbsolutePath());
+                // Also seed the app-private Blender system scripts/startup directory as a fallback.
+                File systemScript = new File(systemStartup, s[2]);
+                copyAssetOverwrite(assetManager, s[0], systemScript.getAbsolutePath());
+            }
         } catch (Exception e) {
-            Log.e(TAG, "installAutosaveGuard failed", e);
+            Log.e(TAG, "installStartupScripts failed", e);
         }
     }
+
+    private static byte[] readAllBytes(File file) throws Exception {
+        FileInputStream in = new FileInputStream(file);
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        } finally {
+            try { in.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static long readUInt32LE(byte[] b, int off) {
+        return (b[off] & 0xFFL) | ((b[off + 1] & 0xFFL) << 8) |
+                ((b[off + 2] & 0xFFL) << 16) | ((b[off + 3] & 0xFFL) << 24);
+    }
+
+    private static float readFloatLE(byte[] b, int off) {
+        return Float.intBitsToFloat((int) readUInt32LE(b, off));
+    }
+
+    private static void writeFloatLE(byte[] b, int off, float v) {
+        int bits = Float.floatToRawIntBits(v);
+        b[off] = (byte) (bits & 0xFF);
+        b[off + 1] = (byte) ((bits >>> 8) & 0xFF);
+        b[off + 2] = (byte) ((bits >>> 16) & 0xFF);
+        b[off + 3] = (byte) ((bits >>> 24) & 0xFF);
+    }
+
+    private static boolean writeFileAtomic(File file, byte[] data) {
+        File tmp = new File(file.getParentFile(), file.getName() + ".scale_tmp");
+        boolean renamed = false;
+        try {
+            FileOutputStream out = new FileOutputStream(tmp);
+            out.write(data);
+            out.flush();
+            out.close();
+            if (tmp.renameTo(file)) {
+                renamed = true;
+            }
+        } catch (Exception e) {
+            Log.e("InstallOBLFiles", "writeFileAtomic rename path failed", e);
+        } finally {
+            if (renamed) {
+                tmp.delete();
+            }
+        }
+        if (renamed) {
+            return true;
+        }
+        try {
+            RandomAccessFile raf = new RandomAccessFile(file, "rw");
+            try {
+                raf.setLength(data.length);
+                raf.seek(0);
+                raf.write(data);
+                raf.getFD().sync();
+            } finally {
+                raf.close();
+            }
+            tmp.delete();
+            return true;
+        } catch (Exception e) {
+            Log.e("InstallOBLFiles", "writeFileAtomic in-place write failed", e);
+            tmp.delete();
+            return false;
+        }
+    }
+
+    /**
+     * Rewrites UserDef.ui_scale inside userpref.blend to {@link #UI_SCALE_TARGET}.
+     * Blender loads the prefs before any startup script runs, so patching the file
+     * here is what stops the "first frame zoomed" behaviour. Compressed/unknown
+     * prefs are replaced with the bundled default prefs (already at 0.85).
+     */
+    private void patchPrefsUiScale(AssetManager assetManager, File prefFile) {
+        byte[] data;
+        try {
+            data = readAllBytes(prefFile);
+        } catch (Exception e) {
+            Log.e(TAG, "cannot read userpref", e);
+            return;
+        }
+        String header = (data.length >= 12) ? new String(data, 0, 12, java.nio.charset.StandardCharsets.US_ASCII) : "";
+        if (!(header.startsWith("BLENDER-v306") || header.startsWith("BLENDER-V306"))) {
+            Log.w(TAG, "userpref is not plain Blender 3.6 (" + header + "), replacing with bundled defaults");
+            copyAssetOverwrite(assetManager, DEFAULT_PREFS_ASSET, prefFile.getAbsolutePath());
+            return;
+        }
+        int pos = 12;
+        boolean found = false;
+        while (pos + 24 <= data.length) {
+            String code = new String(data, pos, 4, java.nio.charset.StandardCharsets.US_ASCII);
+            long size = readUInt32LE(data, pos + 4);
+            int dataOff = pos + 24;
+            if (size > (long) data.length - dataOff) {
+                break;
+            }
+            if ("USER".equals(code)) {
+                if (size > USERDEF_UI_SCALE_OFFSET + 4) {
+                    int off = dataOff + USERDEF_UI_SCALE_OFFSET;
+                    float cur = readFloatLE(data, off);
+                    if (cur >= 0.25f && cur <= 4.0f) {
+                        found = true;
+                        if (Math.abs(cur - UI_SCALE_TARGET) > 0.0005f) {
+                            writeFloatLE(data, off, UI_SCALE_TARGET);
+                            if (writeFileAtomic(prefFile, data)) {
+                                Log.i(TAG, "userpref ui_scale " + cur + " -> " + UI_SCALE_TARGET);
+                            } else {
+                                Log.w(TAG, "could not write patched userpref");
+                            }
+                        } else {
+                            Log.i(TAG, "userpref ui_scale already " + UI_SCALE_TARGET);
+                        }
+                    }
+                }
+                break;
+            }
+            if ("ENDB".equals(code)) {
+                break;
+            }
+            long padded = (size + 7L) & ~7L;
+            if (padded > Integer.MAX_VALUE) {
+                break;
+            }
+            pos = dataOff + (int) padded;
+        }
+        if (!found) {
+            Log.w(TAG, "USER/ui_scale not found, replacing userpref with bundled defaults");
+            copyAssetOverwrite(assetManager, DEFAULT_PREFS_ASSET, prefFile.getAbsolutePath());
+        }
+    }
+
+    /**
+     * Bakes the UI-scale fix into the app:
+     * - seeds userpref.blend if it is missing;
+     * - normalizes saved ui_scale to 0.85 before Blender starts;
+     * - installs a startup script that re-applies 0.85 at runtime as a safety net.
+     * Safe to call on every launch (idempotent).
+     */
+    public void ensureUiScale(Context context, AssetManager assetManager, String homePath) {
+        if (homePath == null || homePath.length() == 0) {
+            return;
+        }
+        try {
+            File userScript = new File(homePath, UI_SCALE_SCRIPT_REL);
+            copyAssetOverwrite(assetManager, UI_SCALE_SCRIPT_ASSET, userScript.getAbsolutePath());
+            File systemStartup = new File(context.getFilesDir(), "scripts/startup");
+            File systemScript = new File(systemStartup, "obl_ui_scale.py");
+            copyAssetOverwrite(assetManager, UI_SCALE_SCRIPT_ASSET, systemScript.getAbsolutePath());
+
+            File prefFile = new File(homePath, USER_PREFS_REL);
+            if (!prefFile.exists() || prefFile.length() < 4096) {
+                Log.i(TAG, "userpref missing, seeding default prefs with ui_scale=" + UI_SCALE_TARGET);
+                copyAssetOverwrite(assetManager, DEFAULT_PREFS_ASSET, prefFile.getAbsolutePath());
+                return;
+            }
+            patchPrefsUiScale(assetManager, prefFile);
+        } catch (Exception e) {
+            Log.e(TAG, "ensureUiScale failed", e);
+        }
+    }
+
     private boolean copyAsset(AssetManager theAssetMgr,
                               String thePathFrom,
                               String thePathTo) {
         try {
-            Log.i(TAG,"copyAsset 1 "+thePathFrom+" "+thePathTo);
+            Log.i(TAG, "copyAsset 1 " + thePathFrom + " " + thePathTo);
             File aFileTo = new File(thePathTo);
             InputStream aStreamIn = theAssetMgr.open(thePathFrom);
             boolean newFile = aFileTo.createNewFile();
             if (!newFile) {
                 return false;
             }
-            Log.i(TAG,"copyAsset 2 "+thePathFrom+" "+thePathTo);
+            Log.i(TAG, "copyAsset 2 " + thePathFrom + " " + thePathTo);
             OutputStream aStreamOut = new FileOutputStream(thePathTo);
             FileUtils.copyStreamContent(aStreamIn, aStreamOut);
             aStreamIn.close();
@@ -90,31 +273,32 @@ public class InstallOBLFiles {
             aStreamOut.flush();
             aStreamOut.close();
             aStreamOut = null;
-            Log.i(TAG,"copyAsset 3 "+thePathFrom+" "+thePathTo);
+            Log.i(TAG, "copyAsset 3 " + thePathFrom + " " + thePathTo);
             return true;
         } catch (Exception theError) {
             theError.printStackTrace();
             return false;
         }
     }
+
     private boolean copyAssetFolder(AssetManager theAssetMgr,
                                     String theAssetFolder,
                                     String theFolderPathTo) {
         try {
-            Log.i(TAG,"copyAssetFolder 1 "+theAssetFolder+" "+theFolderPathTo);
+            Log.i(TAG, "copyAssetFolder 1 " + theAssetFolder + " " + theFolderPathTo);
             String[] aFiles = theAssetMgr.list(theAssetFolder);
             File aFolder = new File(theFolderPathTo);
-            if (aFolder.exists()){
+            if (aFolder.exists()) {
                 return true;
             }
             boolean mkdirs = aFolder.mkdirs();
             boolean isOk = true;
             for (String aFileIter : aFiles) {
-                Log.i(TAG,"copyAssetFolder 2 "+theAssetFolder+" "+theFolderPathTo+" "+theAssetFolder+File.separator+aFileIter);
-                if (theAssetMgr.list(theAssetFolder+File.separator+aFileIter).length<1) {
+                Log.i(TAG, "copyAssetFolder 2 " + theAssetFolder + " " + theFolderPathTo + " " + theAssetFolder + File.separator + aFileIter);
+                if (theAssetMgr.list(theAssetFolder + File.separator + aFileIter).length < 1) {
                     String stringFilePathTo = theFolderPathTo + "/" + aFileIter;
                     if (!FileUtils.exist(stringFilePathTo)) {
-                        Log.i(TAG,"copyAssetFolder 3 "+theAssetFolder+" "+theFolderPathTo);
+                        Log.i(TAG, "copyAssetFolder 3 " + theAssetFolder + " " + theFolderPathTo);
                         isOk &= copyAsset(theAssetMgr,
                                 theAssetFolder + "/" + aFileIter,
                                 stringFilePathTo);
@@ -131,35 +315,79 @@ public class InstallOBLFiles {
             return false;
         }
     }
-    public class OBLFilePath{
+
+    private static void deleteRecursively(File f) {
+        if (f == null || !f.exists()) {
+            return;
+        }
+        if (f.isDirectory()) {
+            File[] children = f.listFiles();
+            if (children != null) {
+                for (File c : children) {
+                    deleteRecursively(c);
+                }
+            }
+        }
+        if (!f.delete()) {
+            Log.w("InstallOBLFiles", "could not delete " + f.getAbsolutePath());
+        }
+    }
+
+    /**
+     * copyAssetFolder() skips a folder as soon as the target directory exists, so a
+     * partial/interrupted first extraction (or an early scripts/startup dir created
+     * by the guard installer) leaves Blender without core system scripts/keymaps.
+     * Only treat the folder as done when its sentinel file is really present.
+     */
+    private boolean ensureAssetFolder(AssetManager am, String assetDir, String targetDir, String sentinelRel) {
+        File target = new File(targetDir);
+        File sentinel = new File(target, sentinelRel);
+        if (sentinel.exists()) {
+            return true;
+        }
+        if (target.exists()) {
+            Log.w(TAG, "asset folder incomplete (" + targetDir + " missing " + sentinelRel + "), re-extracting");
+            deleteRecursively(target);
+        }
+        return copyAssetFolder(am, assetDir, targetDir);
+    }
+
+    public class OBLFilePath {
         public String mStringHomePath;
         public String mStringConfigPath;
     }
-    public OBLFilePath installOBLFiles(Context context){
-        OBLFilePath oblFilePath=new OBLFilePath();
-        AssetManager assetManager=context.getAssets();
+
+    public OBLFilePath installOBLFiles(Context context) {
+        OBLFilePath oblFilePath = new OBLFilePath();
+        AssetManager assetManager = context.getAssets();
         {
             //  创建home文件夹
-            oblFilePath.mStringHomePath=FileUtils.getExternStorageDir(context,"")+ File.separator;
-            //  Always install/update the baked-in autosave/resume guard.
-            installAutosaveGuard(context, assetManager, oblFilePath.mStringHomePath);
-
+            oblFilePath.mStringHomePath = FileUtils.getExternStorageDir(context, "") + File.separator;
             String[] stringsAppRootFilesFolders = {
-                    "examples","Desktop","Documents","Downloads","Music","Pictures","Videos"
+                    "examples", "Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"
             };
             for (String stringFolder : stringsAppRootFilesFolders) {
-                copyAssetFolder(assetManager, stringFolder, oblFilePath.mStringHomePath  + stringFolder);
+                copyAssetFolder(assetManager, stringFolder, oblFilePath.mStringHomePath + stringFolder);
             }
         }
         {
-            oblFilePath.mStringConfigPath = context.getFilesDir().getAbsolutePath()+ File.separator;
-            String[] stringsAppRootFilesFolders = {
-                    "python","4.0", "scripts","usd"
-            };
-            for (String stringFolder : stringsAppRootFilesFolders) {
-                copyAssetFolder(assetManager, stringFolder, oblFilePath.mStringConfigPath  + stringFolder);
-            }
+            oblFilePath.mStringConfigPath = context.getFilesDir().getAbsolutePath() + File.separator;
+            // Extract the system scripts FIRST (with sentinel checks). Previously the
+            // autosave guard created files/scripts/startup before this loop ran, which
+            // made copyAssetFolder("scripts") skip everything: no keymaps, no bpy_types,
+            // no startup scripts. Keep the guard/UI-scale installers after this block.
+            ensureAssetFolder(assetManager, "python", oblFilePath.mStringConfigPath + "python",
+                    "lib/python3.11/os.py");
+            ensureAssetFolder(assetManager, "4.0", oblFilePath.mStringConfigPath + "4.0",
+                    "config/datafiles/colormanagement/config.ocio");
+            ensureAssetFolder(assetManager, "scripts", oblFilePath.mStringConfigPath + "scripts",
+                    "modules/bpy_types.py");
+            ensureAssetFolder(assetManager, "usd", oblFilePath.mStringConfigPath + "usd",
+                    "plugin/usd/ar/resources/plugInfo.json");
         }
+        // Always install/update the baked-in autosave/resume guard + UI scale script.
+        installStartupScripts(context, assetManager, oblFilePath.mStringHomePath);
+        ensureUiScale(context, assetManager, oblFilePath.mStringHomePath);
         return oblFilePath;
     }
 }

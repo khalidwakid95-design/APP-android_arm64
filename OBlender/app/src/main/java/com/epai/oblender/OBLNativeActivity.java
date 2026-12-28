@@ -500,6 +500,14 @@ public class OBLNativeActivity extends NativeActivity
             strHomePath=intent.getStringExtra("HomePath");
             strConfigPath=intent.getStringExtra("ConfigPath");
         }
+        // Normalize saved UI scale before Blender reads userpref.blend. This also
+        // covers relaunches that skip LauncherActivity (e.g. returning from recents
+        // after the process was killed).
+        try {
+            new InstallOBLFiles().ensureUiScale(this, assetManager, strHomePath);
+        } catch (Throwable t) {
+            Log.e("OBL.DPI", "ensureUiScale failed", t);
+        }
         // Detect DPI and pass scale factor to native before Blender starts
         DisplayMetrics metrics = new DisplayMetrics();
         getWindowManager().getDefaultDisplay().getMetrics(metrics);

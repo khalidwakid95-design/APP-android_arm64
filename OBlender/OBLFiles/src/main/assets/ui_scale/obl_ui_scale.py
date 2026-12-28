@@ -1,0 +1,67 @@
+# OBL UI Scale Normalizer (SA Groups / Blender 3.6 Android)
+# Runs on every Blender launch from <scripts>/startup/obl_ui_scale.py
+# Keeps the interface at a fixed, phone-friendly scale even when the saved
+# userpref.blend contains a bigger (zoomed) ui_scale (e.g. after the DPI
+# override or a previous install saved a different value).
+import bpy
+import os
+import time
+
+UI_SCALE = 0.85
+HOME = (os.environ.get("HOME") or "").strip().rstrip("/")
+if not HOME:
+    HOME = "/sdcard/com.epai.oblender"
+LOG = HOME + "/autosave/ui_scale.log"
+
+_state = {"tries": 0}
+
+
+def _log(msg):
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        if os.path.exists(LOG) and os.path.getsize(LOG) > 50000:
+            try:
+                os.replace(LOG, LOG + ".old")
+            except Exception:
+                pass
+        with open(LOG, "a") as f:
+            f.write("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+    except Exception:
+        pass
+
+
+def _apply():
+    _state["tries"] += 1
+    try:
+        prefs = getattr(bpy.context, "preferences", None)
+        if prefs is None:
+            raise RuntimeError("preferences not available yet")
+        view = prefs.view
+        cur = float(view.ui_scale)
+        if abs(cur - UI_SCALE) > 0.004:
+            view.ui_scale = UI_SCALE
+            _log("ui_scale %.3f -> %.3f" % (cur, UI_SCALE))
+        return None
+    except Exception as e:
+        if _state["tries"] == 1 or _state["tries"] == 20:
+            _log("apply attempt %d failed: %r" % (_state["tries"], e))
+        if _state["tries"] >= 60:
+            return None
+        return 0.25
+
+
+def _register():
+    try:
+        if getattr(bpy, "_obl_ui_scale_active", False):
+            return
+        setattr(bpy, "_obl_ui_scale_active", True)
+        if not bpy.app.timers.is_registered(_apply):
+            bpy.app.timers.register(_apply, first_interval=0.05, persistent=True)
+    except Exception as e:
+        _log("register failed: %r" % (e,))
+
+
+try:
+    _register()
+except Exception:
+    pass
