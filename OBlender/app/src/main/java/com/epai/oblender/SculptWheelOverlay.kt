@@ -1871,7 +1871,7 @@ fun createSculptWheelOverlay(context: Context, lifecycleOwner: LifecycleOwner): 
     lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
     OverlayState.sculptArcLp = lp
 
-    Handler(Looper.getMainLooper()).post {
+    val addRunnable = Runnable {
         try {
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             wm.addView(composeView, lp)
@@ -1880,5 +1880,7 @@ fun createSculptWheelOverlay(context: Context, lifecycleOwner: LifecycleOwner): 
             android.util.Log.e("OBL", "createSculptWheelOverlay: ADD FAILED", e)
         }
     }
+    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) addRunnable.run()
+    else Handler(Looper.getMainLooper()).post(addRunnable)
     return composeView
 }

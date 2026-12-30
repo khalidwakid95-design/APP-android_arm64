@@ -567,7 +567,7 @@ fun createSculptArcOverlay(context: android.content.Context, lifecycleOwner: Lif
     lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
     OverlayState.sculptArcLp = lp
 
-    Handler(Looper.getMainLooper()).post {
+    val addRunnable = Runnable {
         try {
             android.util.Log.d("OBL", "createSculptArcOverlay: adding to WindowManager on UI thread")
             val wm = context.getSystemService(android.content.Context.WINDOW_SERVICE) as WindowManager
@@ -577,6 +577,8 @@ fun createSculptArcOverlay(context: android.content.Context, lifecycleOwner: Lif
             android.util.Log.e("OBL", "createSculptArcOverlay: ADD FAILED", e)
         }
     }
+    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) addRunnable.run()
+    else Handler(Looper.getMainLooper()).post(addRunnable)
 
     return composeView
 }

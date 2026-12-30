@@ -1,6 +1,6 @@
 # OBL Autosave Guard (Blender 3.6 / Android)
 # Auto-runs on every Blender launch when installed in <scripts>/startup/obl_autosave_guard.py
-# - Periodically saves a backup copy of the scene to /sdcard/com.epai.oblender/autosave/
+# - Periodically saves a backup copy of the scene to <HOME>/.config/oblender/autosave/
 # - On a fresh restart (pristine default cube scene) reopens the last backup automatically
 # - Saves immediately when Android backgrounds the app (Android -> obl_bridge -> save hook)
 import bpy
@@ -9,8 +9,8 @@ import time
 
 HOME = (os.environ.get("HOME") or "").strip().rstrip("/")
 if not HOME:
-    HOME = "/sdcard/com.epai.oblender"
-ADIR = HOME + "/autosave"
+    HOME = "/storage/emulated/0"
+ADIR = HOME + "/.config/oblender/autosave"
 AUTOSAVE = ADIR + "/last_scene.blend"
 PREV = ADIR + "/last_scene_prev.blend"
 TMP = ADIR + "/last_scene_tmp.blend"
@@ -21,7 +21,34 @@ DEFAULT_NAMES = {"Cube", "Camera", "Light"}
 
 _state = {"dirty": False, "last_save": 0.0, "recover": True, "tries": 0,
           "busy": False, "started": False}
-GUARD_VERSION = "4"
+GUARD_VERSION = "5"
+
+
+def _register_bridge():
+    """Register hidden obl_bridge so creator.cc's `import obl_bridge` works
+    even though no obl_bridge.py exists in the shared-storage root."""
+    try:
+        import importlib.util
+        import sys
+        if "obl_bridge" in sys.modules:
+            return
+        path = HOME + "/.config/oblender/obl_bridge.py"
+        if not os.path.exists(path):
+            return
+        spec = importlib.util.spec_from_file_location("obl_bridge", path)
+        if spec is None or spec.loader is None:
+            return
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["obl_bridge"] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except Exception:
+            sys.modules.pop("obl_bridge", None)
+    except Exception:
+        pass
+
+
+_register_bridge()
 
 
 def _already_active():

@@ -634,7 +634,7 @@ public class OblSettingFragment extends View {
             cust.put("gridOffsetX", mGridOffsetX); cust.put("gridOffsetY", mGridOffsetY);
             cust.put("moveGridMode", mMoveGridMode);
             root.put("customization", cust);
-            File dir = new File(Environment.getExternalStorageDirectory(), "com.epai.oblender/" + KB_DIR_NAME);
+            File dir = new File(Environment.getExternalStorageDirectory(), ".config/oblender/" + KB_DIR_NAME);
             if (!dir.exists()) dir.mkdirs();
             FileWriter fw = new FileWriter(new File(dir, name));
             fw.write(root.toString(2));
@@ -650,7 +650,7 @@ public class OblSettingFragment extends View {
     private void showFilePicker() {
         Context ctx = getContext();
         if (ctx == null) return;
-        File dir = new File(Environment.getExternalStorageDirectory(), "com.epai.oblender/" + KB_DIR_NAME);
+        File dir = new File(Environment.getExternalStorageDirectory(), ".config/oblender/" + KB_DIR_NAME);
         if (!dir.exists()) dir.mkdirs();
         File[] files = dir.listFiles((d, n) -> n.endsWith(".json"));
         if (files == null || files.length == 0) {

@@ -234,30 +234,47 @@ public final class FileUtils {
         //当前应用pid
         return "com.epai.oblender";
     }
-    public static String getExternStorageDir(Context context, String strSubDir) {
-        String directoryPath;
-        if (MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {//判断外部存储是否可用
-            String stringpackagename = getAppProcessName(context);
-            String strdir = stringpackagename + File.separator + strSubDir;
-            directoryPath = Environment.getExternalStoragePublicDirectory(strdir).getAbsolutePath();
-        } else {//没外部存储就使用内部存储
-            directoryPath = context.getFilesDir() + File.separator + strSubDir;
+
+    /**
+     * Shared storage root used as Blender's HOME, so the file browser opens on
+     * the phone's real folders (Download, DCIM, Documents, ...) instead of an
+     * app-owned subfolder at the root.
+     */
+    public static File getSharedRoot() {
+        if (MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
+            return Environment.getExternalStorageDirectory();
         }
-        File file = new File(directoryPath);
-        if (!file.exists()) {//判断文件目录是否存在
-            boolean mkdirs = file.mkdirs();
-            if (!mkdirs) {
-                File fileexternal = context.getExternalFilesDir(strSubDir);
-                if (fileexternal != null) {
-                    return file.getAbsolutePath();
-                } else {
-                    return null;
-                }
+        return null;
+    }
+
+    /** Hidden app support directory: <shared root>/.config/oblender */
+    public static File getHiddenConfigDir(Context context) {
+        File root = getSharedRoot();
+        if (root != null) {
+            return new File(root, ".config/oblender");
+        }
+        return new File(context.getFilesDir(), "oblender");
+    }
+
+    public static String getExternStorageDir(Context context, String strSubDir) {
+        File root = getSharedRoot();
+        File dir;
+        if (root != null) {
+            if (strSubDir == null || strSubDir.length() == 0) {
+                dir = root;
             } else {
-                return directoryPath;
+                // Never create app folders at the shared-storage root. Any
+                // auxiliary directory stays hidden under .config/oblender.
+                dir = new File(new File(root, ".config/oblender"), strSubDir);
             }
         } else {
-            return directoryPath;
+            dir = (strSubDir == null || strSubDir.length() == 0)
+                    ? context.getFilesDir()
+                    : new File(context.getFilesDir(), strSubDir);
         }
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        return dir.getAbsolutePath();
     }
 }

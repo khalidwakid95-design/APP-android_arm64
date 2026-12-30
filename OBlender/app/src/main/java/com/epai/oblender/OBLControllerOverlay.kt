@@ -124,6 +124,19 @@ fun createOverlayComposeView(context: Context): ComposeView {
     }
 }
 
+/** Remove an overlay window immediately on the main thread (posted otherwise). */
+private fun removeViewNow(view: View?) {
+    if (view == null) return
+    val remove = Runnable {
+        try {
+            val wm = view.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            wm.removeView(view)
+        } catch (_: Exception) {}
+    }
+    if (Looper.myLooper() == Looper.getMainLooper()) remove.run()
+    else Handler(Looper.getMainLooper()).post(remove)
+}
+
 fun showEditor(context: Context) {
     hideRuntimeButtons()
     OverlayState.layoutReady = false
@@ -143,6 +156,7 @@ fun showEditor(context: Context) {
         ViewGroup.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         PixelFormat.TRANSPARENT
     )
@@ -154,12 +168,8 @@ fun hideEditor(context: Context) {
     val view = OverlayState.hostView ?: return
     OverlayState.layoutReady = false
     OverlayState.hostView = null
-    if (view.isAttachedToWindow) {
-        try {
-            val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            wm.removeView(view)
-        } catch (_: Exception) {}
-    }
+    OverlayState.isEditMode = false
+    removeViewNow(view)
 }
 
 private fun getLayoutFile(context: Context): File {
@@ -236,6 +246,8 @@ fun showRuntimeButtons(context: Context, lifecycleOwner: LifecycleOwner) {
         OverlayState.virtualCursorActive = false
         android.util.Log.d("OBL", "showRuntimeButtons: showing precision lens overlay")
         showPrecisionLensOverlay(context, lifecycleOwner)
+    } else {
+        OverlayState.virtualCursorActive = false
     }
 
     // Per-button toggle state (UUID → pressed)
@@ -381,10 +393,11 @@ fun showRuntimeButtons(context: Context, lifecycleOwner: LifecycleOwner) {
             CursorModeManager.setMode(if (newActive) CURSOR_MODE_VIRTUAL else CURSOR_MODE_TOUCH)
             setImageBitmap(drawCursorToggleBitmap(cursorBtnW, cursorBtnH, newActive))
             alpha = if (newActive) 0.6f else 1.0f
-            if (newActive) {
-        showVirtualPointerOverlay(context, lifecycleOwner)
-            } else {
-                hideVirtualPointerOverlay()
+            // Rebuild the runtime stack so the virtual-pointer window is always
+            // added BEFORE the control buttons. Adding it on top afterwards made
+            // the full-screen pointer layer swallow every button touch.
+            Handler(Looper.getMainLooper()).post {
+                showRuntimeButtons(context, lifecycleOwner)
             }
         }
     }
@@ -410,10 +423,7 @@ fun hideRuntimeButtonsKeepSculpt() {
     val views = OverlayState.runtimeButtonViews.toList()
     OverlayState.runtimeButtonViews.clear()
     for (v in views) {
-        try {
-            val wm = v.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            wm.removeView(v)
-        } catch (_: Exception) {}
+        removeViewNow(v)
     }
 }
 
@@ -429,18 +439,9 @@ fun showVirtualPointerOverlay(context: Context, lifecycleOwner: LifecycleOwner) 
 
 fun hideVirtualPointerOverlay() {
     val old = OverlayState.virtualPointerView ?: return
-    android.util.Log.d("OBL", "hideVirtualPointerOverlay: removing view, thread=${Thread.currentThread().name}")
-    
-    Handler(Looper.getMainLooper()).post {
-        try {
-            val wm = old.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            wm.removeView(old)
-            android.util.Log.d("OBL", "hideVirtualPointerOverlay: removed successfully")
-        } catch (e: Exception) {
-            android.util.Log.e("OBL", "hideVirtualPointerOverlay: REMOVE FAILED", e)
-        }
-    }
     OverlayState.virtualPointerView = null
+    android.util.Log.d("OBL", "hideVirtualPointerOverlay: removing view, thread=${Thread.currentThread().name}")
+    removeViewNow(old)
 }
 
 fun showPrecisionLensOverlay(context: Context, lifecycleOwner: LifecycleOwner) {
@@ -450,17 +451,9 @@ fun showPrecisionLensOverlay(context: Context, lifecycleOwner: LifecycleOwner) {
 
 fun hidePrecisionLensOverlay() {
     val old = OverlayState.precisionLensView ?: return
-    android.util.Log.d("OBL", "hidePrecisionLensOverlay: removing view")
-    Handler(Looper.getMainLooper()).post {
-        try {
-            val wm = old.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            wm.removeView(old)
-            android.util.Log.d("OBL", "hidePrecisionLensOverlay: removed successfully")
-        } catch (e: Exception) {
-            android.util.Log.e("OBL", "hidePrecisionLensOverlay: REMOVE FAILED", e)
-        }
-    }
     OverlayState.precisionLensView = null
+    android.util.Log.d("OBL", "hidePrecisionLensOverlay: removing view")
+    removeViewNow(old)
 }
 
 fun showSculptArcOverlay(context: Context, lifecycleOwner: LifecycleOwner) {
@@ -470,20 +463,13 @@ fun showSculptArcOverlay(context: Context, lifecycleOwner: LifecycleOwner) {
 
 fun hideSculptArcOverlay() {
     val old = OverlayState.sculptArcView ?: return
+    OverlayState.sculptArcView = null
+    OverlayState.sculptArcLp = null
     android.util.Log.d("OBL", "hideSculptArcOverlay: removing view")
     // Reset flags so GHOST stops intercepting strokes over the (now gone) band.
     OverlayState.sculptArcActive = false
     OverlayState.sculptArcCollapsed = false
-    Handler(Looper.getMainLooper()).post {
-        try {
-            val wm = old.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            wm.removeView(old)
-            android.util.Log.d("OBL", "hideSculptArcOverlay: removed successfully")
-        } catch (e: Exception) {
-            android.util.Log.e("OBL", "hideSculptArcOverlay: REMOVE FAILED", e)
-        }
-    }
-    OverlayState.sculptArcView = null
+    removeViewNow(old)
 }
 
 @Composable

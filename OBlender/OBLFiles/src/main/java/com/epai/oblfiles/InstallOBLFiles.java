@@ -19,11 +19,17 @@ public class InstallOBLFiles {
     private static final String UI_SCALE_SCRIPT_ASSET = "ui_scale/obl_ui_scale.py";
     private static final String UI_SCALE_SCRIPT_REL = ".config/blender/3.6/scripts/startup/obl_ui_scale.py";
     private static final String BRIDGE_ASSET = "ui_scale/obl_bridge.py";
-    private static final String BRIDGE_REL = "obl_bridge.py";
+    /** Bridge lives hidden inside .config/oblender (root stays free of app files). */
+    private static final String BRIDGE_REL = ".config/oblender/obl_bridge.py";
     private static final String DEFAULT_PREFS_ASSET = "ui_scale/userpref.blend";
     private static final String USER_PREFS_REL = ".config/blender/3.6/config/userpref.blend";
-    /** Fixed interface scale (physical UI size relative to Blender's default 100%). */
-    private static final float UI_SCALE_TARGET = 0.85f;
+    /** Default interface scale for fresh installs (relative to Blender's 100%). */
+    private static final float UI_SCALE_TARGET = 1.20f;
+    /** Legacy SA build forced 0.85; migrate that forced value to the new default once. */
+    private static final float LEGACY_UI_SCALE = 0.85f;
+    private static final float LEGACY_UI_SCALE_TOLERANCE = 0.03f;
+    private static final String UI_SCALE_MARKER_REL = ".config/oblender/.ui_scale_1_20";
+    private static final String LEGACY_DIR_NAME = "com.epai.oblender";
     /** Byte offsets inside the USER block (Blender 3.6.22 arm64). */
     private static final int USERDEF_UI_SCALE_OFFSET = 8520;
     private static final int USERDEF_UIFLAG_OFFSET = 8484;
@@ -180,24 +186,26 @@ public class InstallOBLFiles {
 
     /**
      * Rewrites userpref.blend before Blender starts:
-     * - UserDef.ui_scale -> 0.85 only for the first SA migration (user changes persist later)
+     * - Legacy forced 0.85 -> new default 1.20 once; later user edits persist
      * - USER_SPLASH_DISABLE bit (no Blender splash on every restart)
      * - render/filebrowser display type -> Maximized Area (no unclosable windows)
      * Compressed/unknown prefs are replaced with the bundled normalized defaults.
+     * Returns true when the existing USER block was handled, false when the
+     * bundled defaults were copied instead.
      */
-    private void patchPrefsUiScale(AssetManager assetManager, File prefFile, boolean forceUiScale) {
+    private boolean patchPrefsUiScale(AssetManager assetManager, File prefFile, boolean migrateLegacyScale) {
         byte[] data;
         try {
             data = readAllBytes(prefFile);
         } catch (Exception e) {
             Log.e(TAG, "cannot read userpref", e);
-            return;
+            return false;
         }
         String header = (data.length >= 12) ? new String(data, 0, 12, java.nio.charset.StandardCharsets.US_ASCII) : "";
         if (!(header.startsWith("BLENDER-v306") || header.startsWith("BLENDER-V306"))) {
             Log.w(TAG, "userpref is not plain Blender 3.6 (" + header + "), replacing with bundled defaults");
             copyAssetOverwrite(assetManager, DEFAULT_PREFS_ASSET, prefFile.getAbsolutePath());
-            return;
+            return false;
         }
         int pos = 12;
         boolean found = false;
@@ -218,7 +226,9 @@ public class InstallOBLFiles {
                         found = true;
                         boolean changed = false;
                         StringBuilder what = new StringBuilder();
-                        if (forceUiScale && Math.abs(cur - UI_SCALE_TARGET) > 0.0005f) {
+                        if (migrateLegacyScale &&
+                                Math.abs(cur - LEGACY_UI_SCALE) <= LEGACY_UI_SCALE_TOLERANCE &&
+                                Math.abs(cur - UI_SCALE_TARGET) > 0.0005f) {
                             writeFloatLE(data, uiOff, UI_SCALE_TARGET);
                             changed = true;
                             what.append(" ui_scale ").append(cur).append("->").append(UI_SCALE_TARGET);
@@ -267,7 +277,9 @@ public class InstallOBLFiles {
         if (!found) {
             Log.w(TAG, "USER/ui_scale not found, replacing userpref with bundled defaults");
             copyAssetOverwrite(assetManager, DEFAULT_PREFS_ASSET, prefFile.getAbsolutePath());
+            return false;
         }
+        return true;
     }
 
     /**
@@ -286,24 +298,48 @@ public class InstallOBLFiles {
             File userScript = new File(homePath, UI_SCALE_SCRIPT_REL);
             File systemStartup = new File(context.getFilesDir(), "scripts/startup");
             File systemScript = new File(systemStartup, "obl_ui_scale.py");
-            // True on every launch after our SA build was installed once. Existing
-            // devices already had their legacy ui_scale normalized then; from now on
-            // the user's own saved interface scale must be respected.
-            boolean hadSaScripts = userScript.exists() || systemScript.exists();
+            // The marker records that the old forced 0.85 scale was migrated to
+            // 1.20. After that, respect whatever scale the user saves in Blender.
+            File scaleMarker = new File(homePath, UI_SCALE_MARKER_REL);
+            boolean alreadyMigrated = scaleMarker.exists();
 
             copyAssetOverwrite(assetManager, UI_SCALE_SCRIPT_ASSET, userScript.getAbsolutePath());
             copyAssetOverwrite(assetManager, UI_SCALE_SCRIPT_ASSET, systemScript.getAbsolutePath());
             // Bridge used by native creator.cc for Java -> Python dispatch on background.
+            // It lives hidden under .config/oblender and is registered in sys.modules by
+            // the startup scripts, so no obl_bridge.py file is placed in shared root.
             File bridgeScript = new File(homePath, BRIDGE_REL);
             copyAssetOverwrite(assetManager, BRIDGE_ASSET, bridgeScript.getAbsolutePath());
+            File strayBridge = new File(homePath, "obl_bridge.py");
+            if (strayBridge.exists() && !strayBridge.equals(bridgeScript)) {
+                strayBridge.delete();
+            }
 
             File prefFile = new File(homePath, USER_PREFS_REL);
+            boolean needMarker = !alreadyMigrated;
             if (!prefFile.exists() || prefFile.length() < 4096) {
                 Log.i(TAG, "userpref missing, seeding default prefs with ui_scale=" + UI_SCALE_TARGET);
                 copyAssetOverwrite(assetManager, DEFAULT_PREFS_ASSET, prefFile.getAbsolutePath());
-                return;
+                needMarker = true;
+            } else {
+                boolean plain = patchPrefsUiScale(assetManager, prefFile, !alreadyMigrated);
+                if (!plain) {
+                    needMarker = true;
+                }
             }
-            patchPrefsUiScale(assetManager, prefFile, !hadSaScripts);
+            if (needMarker) {
+                File parent = scaleMarker.getParentFile();
+                if (parent != null && !parent.exists()) {
+                    parent.mkdirs();
+                }
+                try {
+                    if (!scaleMarker.exists() && !scaleMarker.createNewFile()) {
+                        Log.w(TAG, "could not create ui_scale migration marker");
+                    }
+                } catch (Exception me) {
+                    Log.w(TAG, "could not create ui_scale migration marker", me);
+                }
+            }
         } catch (Exception e) {
             Log.e(TAG, "ensureUiScale failed", e);
         }
@@ -407,6 +443,112 @@ public class InstallOBLFiles {
         return copyAssetFolder(am, assetDir, targetDir);
     }
 
+    private static void moveTreeMissing(File src, File dst) {
+        if (src == null || !src.exists()) {
+            return;
+        }
+        if (src.isDirectory()) {
+            if (!dst.exists()) {
+                dst.mkdirs();
+            }
+            File[] children = src.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    moveTreeMissing(child, new File(dst, child.getName()));
+                }
+            }
+            File[] remaining = src.listFiles();
+            if (remaining == null || remaining.length == 0) {
+                src.delete();
+            }
+            return;
+        }
+        if (dst.exists()) {
+            src.delete();
+            return;
+        }
+        File parent = dst.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
+        }
+        boolean moved = false;
+        try {
+            moved = src.renameTo(dst);
+        } catch (Exception ignored) {
+        }
+        if (!moved) {
+            try (InputStream in = new FileInputStream(src);
+                 OutputStream out = new FileOutputStream(dst)) {
+                FileUtils.copyStreamContent(in, out);
+                moved = true;
+            } catch (Exception e) {
+                Log.w(TAG, "migration copy failed " + src + " -> " + dst, e);
+            }
+            if (moved) {
+                src.delete();
+            }
+        }
+    }
+
+    private static void ensureHiddenDirs(File root) {
+        File hidden = new File(root, ".config/oblender");
+        new File(hidden, "autosave").mkdirs();
+        new File(hidden, "logs").mkdirs();
+        new File(hidden, "keyboards").mkdirs();
+        new File(root, ".config/obl").mkdirs();
+    }
+
+    /**
+     * Moves the legacy app-owned folder (<root>/com.epai.oblender) into hidden
+     * locations so Blender can use shared-storage root as HOME without leaving
+     * an app folder or recreating the old directory. Safe/idempotent.
+     */
+    private void migrateLegacyHome(Context context, String homePath) {
+        if (homePath == null || homePath.length() == 0) {
+            return;
+        }
+        File root = new File(homePath);
+        File hidden = new File(root, ".config/oblender");
+        ensureHiddenDirs(root);
+        File legacy = new File(root, LEGACY_DIR_NAME);
+        if (!legacy.exists() || !legacy.isDirectory()) {
+            return;
+        }
+        try {
+            // Old Blender config/scripts/prefs -> root/.config/blender/...
+            moveTreeMissing(new File(legacy, ".config"), new File(root, ".config"));
+            // Autosave, examples, thumbnails, keyboards -> hidden support dir
+            moveTreeMissing(new File(legacy, "autosave"), new File(hidden, "autosave"));
+            moveTreeMissing(new File(legacy, "examples"), new File(hidden, "examples"));
+            moveTreeMissing(new File(legacy, "thumbnails"), new File(hidden, "thumbnails"));
+            moveTreeMissing(new File(legacy, "keyboards"), new File(hidden, "keyboards"));
+            moveTreeMissing(new File(legacy, "obl_bridge.py"), new File(hidden, "obl_bridge.py"));
+
+            File[] kids = legacy.listFiles();
+            if (kids != null) {
+                for (File child : kids) {
+                    String name = child.getName();
+                    if (name.equals("error.log") || name.equals("log.log") ||
+                            name.equals("blender_crash.log") || name.equals("__pycache__")) {
+                        deleteRecursively(child);
+                        continue;
+                    }
+                    if (name.equals(".config") || name.equals("autosave") ||
+                            name.equals("examples") || name.equals("thumbnails") ||
+                            name.equals("keyboards") || name.equals("obl_bridge.py")) {
+                        continue;
+                    }
+                    // Preserve any unknown user files inside hidden legacy dir.
+                    moveTreeMissing(child, new File(new File(hidden, "legacy"), name));
+                }
+            }
+            deleteRecursively(legacy);
+            Log.i(TAG, "migrated legacy home " + legacy.getAbsolutePath() + " -> hidden .config");
+        } catch (Exception e) {
+            Log.e(TAG, "legacy home migration failed", e);
+        }
+    }
+
     public class OBLFilePath {
         public String mStringHomePath;
         public String mStringConfigPath;
@@ -416,14 +558,16 @@ public class InstallOBLFiles {
         OBLFilePath oblFilePath = new OBLFilePath();
         AssetManager assetManager = context.getAssets();
         {
-            //  创建home文件夹
+            // Shared-storage root is Blender's HOME so the file browser shows the
+            // phone's real folders (Download, DCIM, Documents, ...). Legacy app data
+            // from <root>/com.epai.oblender is moved into hidden .config first.
             oblFilePath.mStringHomePath = FileUtils.getExternStorageDir(context, "") + File.separator;
-            String[] stringsAppRootFilesFolders = {
-                    "examples", "Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"
-            };
-            for (String stringFolder : stringsAppRootFilesFolders) {
-                copyAssetFolder(assetManager, stringFolder, oblFilePath.mStringHomePath + stringFolder);
-            }
+            migrateLegacyHome(context, oblFilePath.mStringHomePath);
+            ensureHiddenDirs(new File(oblFilePath.mStringHomePath));
+            // Never create examples/Desktop/Documents/... folders at shared root.
+            // Bundled example files live hidden under .config/oblender/examples.
+            copyAssetFolder(assetManager, "examples",
+                    oblFilePath.mStringHomePath + ".config/oblender/examples");
         }
         {
             oblFilePath.mStringConfigPath = context.getFilesDir().getAbsolutePath() + File.separator;

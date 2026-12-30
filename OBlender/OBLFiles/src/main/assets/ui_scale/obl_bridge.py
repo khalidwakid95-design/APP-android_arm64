@@ -1,14 +1,15 @@
 # Minimal OBL bridge for Android lifecycle + background autosave (SA Groups).
-# Installed as <HOME>/obl_bridge.py, imported by native creator.cc when Java
-# calls OBLNativeActivity.oblDispatch("..."). Runs on Blender's render thread.
+# Installed hidden as <HOME>/.config/oblender/obl_bridge.py and pre-registered
+# in sys.modules by the startup scripts, so native creator.cc can import it
+# when Java calls OBLNativeActivity.oblDispatch("..."). Runs on render thread.
 import bpy
 import os
 import time
 
 HOME = (os.environ.get("HOME") or "").strip().rstrip("/")
 if not HOME:
-    HOME = "/sdcard/com.epai.oblender"
-ADIR = HOME + "/autosave"
+    HOME = "/storage/emulated/0"
+ADIR = HOME + "/.config/oblender/autosave"
 AUTOSAVE = ADIR + "/last_scene.blend"
 PREV = ADIR + "/last_scene_prev.blend"
 TMP = ADIR + "/last_scene_tmp.blend"

@@ -1,6 +1,6 @@
 # OBL UI / Android usability normalizer (SA Groups / Blender 3.6 Android)
 # Runs on every Blender launch from <scripts>/startup/obl_ui_scale.py
-# - Respects the user's saved interface scale (default 0.85 on fresh install)
+# - Respects the user's saved interface scale (default 1.20 on fresh install)
 # - Opens render result and file browser in the main area (Maximized Area)
 #   instead of separate fullscreen windows that cannot be closed on Android
 # - Hides Blender's internal startup splash so restarts go straight to the scene
@@ -8,13 +8,39 @@ import bpy
 import os
 import time
 
-UI_SCALE = 0.85
+UI_SCALE = 1.20
 HOME = (os.environ.get("HOME") or "").strip().rstrip("/")
 if not HOME:
-    HOME = "/sdcard/com.epai.oblender"
-LOG = HOME + "/autosave/ui_scale.log"
+    HOME = "/storage/emulated/0"
+LOG = HOME + "/.config/oblender/logs/ui_scale.log"
 
 _state = {"tries": 0}
+
+
+def _register_bridge():
+    """Register the hidden obl_bridge module before native dispatch imports it."""
+    try:
+        import importlib.util
+        import sys
+        if "obl_bridge" in sys.modules:
+            return
+        path = HOME + "/.config/oblender/obl_bridge.py"
+        if not os.path.exists(path):
+            return
+        spec = importlib.util.spec_from_file_location("obl_bridge", path)
+        if spec is None or spec.loader is None:
+            return
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["obl_bridge"] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except Exception:
+            sys.modules.pop("obl_bridge", None)
+    except Exception:
+        pass
+
+
+_register_bridge()
 
 
 def _log(msg):
@@ -38,8 +64,8 @@ def _apply():
         if prefs is None:
             raise RuntimeError("preferences not available yet")
         view = prefs.view
-        # ui_scale is intentionally NOT touched here: the default 0.85 is seeded
-        # / normalized once by InstallOBLFiles, then the user's saved value from
+        # ui_scale is intentionally NOT touched here: the default 1.20 is seeded
+        # once by InstallOBLFiles, then the user's saved value from
         # Preferences > Interface > Resolution Scale is respected.
         try:
             if bool(getattr(view, "show_splash", False)):

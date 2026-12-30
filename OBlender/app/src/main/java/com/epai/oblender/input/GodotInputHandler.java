@@ -75,7 +75,11 @@ public class GodotInputHandler implements InputManager.InputDeviceListener {
 	private int gestureFingerCount = 0;
 	private long gestureStartTime = 0;
 	private boolean gestureHandled = false;
-	private boolean consumeFinalUp = false;
+	/* True after a multi-touch gesture: swallow the remaining single pointer
+	 * stream until it lifts, so Blender never sees a MOVE/UP without a DOWN. */
+	private boolean suppressUntilUp = false;
+	/* True while a normal single-finger touch stream was forwarded to native. */
+	private boolean singleTouchActive = false;
 	private float gestureStartDist = 0f;
 	private float gesturePrevDist = 0f;
 
@@ -219,17 +223,46 @@ public class GodotInputHandler implements InputManager.InputDeviceListener {
 		int action = event.getActionMasked();
 		int pointerCount = event.getPointerCount();
 
-		/* Start tracking when 2+ fingers touch down. */
-		if (!multiTouchActive && pointerCount >= 2) {
-			multiTouchActive = true;
-			gestureFingerCount = pointerCount;
-			gestureStartTime = System.currentTimeMillis();
-			gestureHandled = false;
-			gestureStartDist = fingerDistance(event);
-			gesturePrevDist = gestureStartDist;
+		/* System cancelled the stream (palm rejection, overlay, notification shade, ...):
+		 * always drop all gesture state so the next single touch starts clean. */
+		if (action == MotionEvent.ACTION_CANCEL) {
+			boolean hadGesture = multiTouchActive || suppressUntilUp;
+			boolean hadSingle = singleTouchActive;
+			resetGestureState();
+			suppressUntilUp = false;
+			singleTouchActive = false;
+			if (hadGesture && !hadSingle) {
+				return true;
+			}
+			/* Forward cancel to native so Blender releases any active brush/stroke. */
+			return false;
 		}
 
-		if (multiTouchActive) {
+		if (action == MotionEvent.ACTION_DOWN) {
+			/* A fresh touch stream must never inherit stale flags from an earlier
+			 * gesture whose UP/CANCEL was lost by an overlay. */
+			resetGestureState();
+			suppressUntilUp = false;
+			singleTouchActive = false;
+		}
+
+		if (pointerCount >= 2) {
+			if (!multiTouchActive) {
+				multiTouchActive = true;
+				suppressUntilUp = true;
+				gestureFingerCount = pointerCount;
+				gestureStartTime = System.currentTimeMillis();
+				gestureHandled = false;
+				gestureStartDist = fingerDistance(event);
+				gesturePrevDist = gestureStartDist;
+				if (singleTouchActive) {
+					/* Native already received the first finger's DOWN. Cancel it cleanly
+					 * instead of leaving Blender with an unmatched touch/mouse state. */
+					singleTouchActive = false;
+					cancelNativeSingleTouch(event);
+				}
+			}
+
 			/* Update finger count if more fingers are added (e.g., 2→3). */
 			if (pointerCount > gestureFingerCount) {
 				gestureFingerCount = pointerCount;
@@ -266,35 +299,43 @@ public class GodotInputHandler implements InputManager.InputDeviceListener {
 				sendRedo();
 				gestureHandled = true;
 			}
-		}
 
-		/* Finger lifted: gesture might be ending. */
-		if (multiTouchActive && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)) {
-			int remaining = event.getPointerCount();
-			if (action == MotionEvent.ACTION_POINTER_UP) {
-				remaining--;
-			}
-			if (remaining < 2) {
-				if (!gestureHandled) {
-					long duration = System.currentTimeMillis() - gestureStartTime;
-					if (gestureFingerCount >= 3 && duration < TAP_MS) {
-						/* Quick 3-finger tap → Undo (Ctrl+Z). */
-						sendUndo();
+			/* Finger lifted: gesture might be ending. */
+			if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+				int remaining = pointerCount - 1;
+				if (remaining < 2) {
+					if (!gestureHandled) {
+						long dur = System.currentTimeMillis() - gestureStartTime;
+						if (gestureFingerCount >= 3 && dur < TAP_MS) {
+							/* Quick 3-finger tap → Undo (Ctrl+Z). */
+							sendUndo();
+						}
 					}
+					multiTouchActive = false;
+					gestureFingerCount = 0;
+					gestureHandled = true;
+					suppressUntilUp = true;
 				}
-				consumeFinalUp = true;
-				multiTouchActive = false;
 			}
-		}
 
-		/* Consume multi-touch; don't let Blender see 2+ pointers. */
-		if (pointerCount >= 2) {
+			/* Consume every multi-touch event; Blender never sees 2+ pointers. */
 			return true;
 		}
 
-		/* Consume the final up event so Blender doesn't get a stale touch-up. */
-		if (consumeFinalUp) {
-			consumeFinalUp = false;
+		/* Single pointer from here on. */
+		if (multiTouchActive) {
+			/* Pointer count dropped to 1 without a matching POINTER_UP. End the
+			 * gesture and swallow the leftover pointer until it lifts. */
+			multiTouchActive = false;
+			gestureFingerCount = 0;
+			suppressUntilUp = true;
+		}
+
+		if (suppressUntilUp) {
+			if (action == MotionEvent.ACTION_UP) {
+				suppressUntilUp = false;
+			}
+			/* Swallow MOVE and the final UP so no orphan UP reaches native. */
 			return true;
 		}
 
@@ -304,10 +345,36 @@ public class GodotInputHandler implements InputManager.InputDeviceListener {
 		}
 
 		if (isMouseEvent(event)) {
+			singleTouchActive = false;
 			return handleMouseEvent(event);
 		}
 
-		return handleTouchEvent(event);
+		if (action == MotionEvent.ACTION_DOWN) {
+			singleTouchActive = true;
+		}
+		boolean handled = handleTouchEvent(event);
+		if (action == MotionEvent.ACTION_UP) {
+			singleTouchActive = false;
+		}
+		return handled;
+	}
+
+	private void resetGestureState() {
+		multiTouchActive = false;
+		gestureFingerCount = 0;
+		gestureStartTime = 0L;
+		gestureHandled = false;
+		gestureStartDist = 0f;
+		gesturePrevDist = 0f;
+	}
+
+	private void cancelNativeSingleTouch(final MotionEvent event) {
+		try {
+			if (mRenderView instanceof OBLNativeActivity) {
+				((OBLNativeActivity) mRenderView).dispatchCancelledTouch(event);
+			}
+		} catch (Throwable ignored) {
+		}
 	}
 
 	private static float fingerDistance(MotionEvent e) {

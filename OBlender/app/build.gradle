@@ -13,8 +13,8 @@ android {
         applicationId "com.epai.oblender"
         minSdk 28
         targetSdk 36
-        versionCode 6
-        versionName "0.0.7-sa"
+        versionCode 7
+        versionName "0.0.8-sa"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {

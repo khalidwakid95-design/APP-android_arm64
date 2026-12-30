@@ -493,13 +493,38 @@ public class OBLNativeActivity extends NativeActivity
         // Example of a call to a native method
 
         AssetManager assetManager=getAssets();
-        String strHomePath = getExternalFilesDir("obl").getAbsolutePath()+ File.separator;
-        String strConfigPath=getFilesDir().getAbsolutePath()+File.separator;
+        String strHomePath = null;
+        String strConfigPath = null;
         Intent intent=getIntent();
         if (intent!=null){
             strHomePath=intent.getStringExtra("HomePath");
             strConfigPath=intent.getStringExtra("ConfigPath");
         }
+        // Expected paths for the shared-root layout (v0.0.8+). Anything else
+        // (missing extras after process death, or a stale old intent pointing at
+        // /sdcard/com.epai.oblender) is re-installed/normalized here.
+        String expectedHome = com.epai.oblfiles.FileUtils.getExternStorageDir(this, "");
+        String expectedConfig = getFilesDir().getAbsolutePath();
+        if (!expectedHome.endsWith(File.separator)) expectedHome += File.separator;
+        if (!expectedConfig.endsWith(File.separator)) expectedConfig += File.separator;
+        if (strHomePath == null || !strHomePath.equals(expectedHome) ||
+                strConfigPath == null || !strConfigPath.equals(expectedConfig)) {
+            try {
+                InstallOBLFiles.OBLFilePath paths = new InstallOBLFiles().installOBLFiles(this);
+                strHomePath = paths.mStringHomePath;
+                strConfigPath = paths.mStringConfigPath;
+            } catch (Throwable t) {
+                Log.e("OBL.DPI", "fallback installOBLFiles failed", t);
+            }
+        }
+        if (strHomePath == null || strHomePath.length() == 0) {
+            strHomePath = expectedHome;
+        }
+        if (strConfigPath == null || strConfigPath.length() == 0) {
+            strConfigPath = expectedConfig;
+        }
+        if (!strHomePath.endsWith(File.separator)) strHomePath += File.separator;
+        if (!strConfigPath.endsWith(File.separator)) strConfigPath += File.separator;
         // Normalize saved UI scale before Blender reads userpref.blend. This also
         // covers relaunches that skip LauncherActivity (e.g. returning from recents
         // after the process was killed).
@@ -570,7 +595,8 @@ public class OBLNativeActivity extends NativeActivity
     protected void onResume() {
         //Hide toolbar
         hideToolbar();
-
+        // Foreground session is visible again; the keep-alive notification is no longer needed.
+        try { OblKeepAliveService.stop(this); } catch (Throwable ignored) {}
         super.onResume();
         //  恢复运行时资源
     }
@@ -593,7 +619,18 @@ public class OBLNativeActivity extends NativeActivity
         } catch (Throwable t) {
             Log.w("OBL.GUARD", "onPause: autosave dispatch failed", t);
         }
+        // Keep the process (and the Blender session) alive in the background so
+        // switching apps and returning does not cold-start/restart Blender.
+        try { OblKeepAliveService.start(this); } catch (Throwable t) {
+            Log.w(TAG, "keep-alive start failed", t);
+        }
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        try { OblKeepAliveService.stop(this); } catch (Throwable ignored) {}
+        super.onDestroy();
     }
 
 
@@ -994,6 +1031,27 @@ public class OBLNativeActivity extends NativeActivity
             return true;
         }
         return super.onTouchEvent(event);
+    }
+
+    /**
+     * Sends a synthetic ACTION_CANCEL to native for a single-finger touch that
+     * was already forwarded when a second finger starts a multi-touch gesture.
+     * Without it Blender could keep a stuck stroke/touch-down state.
+     */
+    public boolean dispatchCancelledTouch(MotionEvent source) {
+        MotionEvent cancel = null;
+        try {
+            cancel = MotionEvent.obtain(source);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            return super.onTouchEvent(cancel);
+        } catch (Throwable t) {
+            Log.w(TAG, "dispatchCancelledTouch failed", t);
+            return false;
+        } finally {
+            if (cancel != null) {
+                try { cancel.recycle(); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     @Override

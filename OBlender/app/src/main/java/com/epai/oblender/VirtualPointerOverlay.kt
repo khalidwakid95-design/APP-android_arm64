@@ -259,7 +259,7 @@ fun createVirtualPointerOverlay(context: android.content.Context, lifecycleOwner
         android.graphics.PixelFormat.TRANSPARENT
     )
 
-    Handler(Looper.getMainLooper()).post {
+    val addRunnable = Runnable {
         try {
             android.util.Log.d("OBL", "createVirtualPointerOverlay: adding to WindowManager on UI thread")
             wm.addView(composeView, lp)
@@ -268,6 +268,8 @@ fun createVirtualPointerOverlay(context: android.content.Context, lifecycleOwner
             android.util.Log.e("OBL", "createVirtualPointerOverlay: ADD FAILED", e)
         }
     }
+    if (Looper.myLooper() == Looper.getMainLooper()) addRunnable.run()
+    else Handler(Looper.getMainLooper()).post(addRunnable)
 
     return composeView
 }

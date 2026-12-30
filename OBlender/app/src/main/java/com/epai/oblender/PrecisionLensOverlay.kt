@@ -184,7 +184,7 @@ fun createPrecisionLensOverlay(context: android.content.Context, lifecycleOwner:
         android.graphics.PixelFormat.TRANSPARENT
     )
 
-    Handler(Looper.getMainLooper()).post {
+    val addRunnable = Runnable {
         try {
             android.util.Log.d("OBL", "createPrecisionLensOverlay: adding to WindowManager on UI thread")
             wm.addView(composeView, lp)
@@ -193,6 +193,8 @@ fun createPrecisionLensOverlay(context: android.content.Context, lifecycleOwner:
             android.util.Log.e("OBL", "createPrecisionLensOverlay: ADD FAILED", e)
         }
     }
+    if (Looper.myLooper() == Looper.getMainLooper()) addRunnable.run()
+    else Handler(Looper.getMainLooper()).post(addRunnable)
 
     return composeView
 }
