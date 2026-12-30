@@ -13,7 +13,7 @@ import java.io.OutputStream;
 import java.io.RandomAccessFile;
 
 public class InstallOBLFiles {
-    private final String TAG = "InstallOBLFiles";
+    private static final String TAG = "InstallOBLFiles";
     private static final String AUTOSAVE_GUARD_ASSET = "autosave_guard/obl_autosave_guard.py";
     private static final String AUTOSAVE_GUARD_REL = ".config/blender/3.6/scripts/startup/obl_autosave_guard.py";
     private static final String UI_SCALE_SCRIPT_ASSET = "ui_scale/obl_ui_scale.py";
