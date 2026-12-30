@@ -58,8 +58,8 @@ public class OblKeepAliveService extends Service {
                     .setShowWhen(false)
                     .setPriority(Notification.PRIORITY_LOW);
             Notification n = b.build();
-            if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             } else {
                 startForeground(NOTIF_ID, n);
             }
