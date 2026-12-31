@@ -7,6 +7,9 @@ on:
       - '.github/workflows/lightdemen-build.yml'
       - 'LightDemen/**'
 
+permissions:
+  contents: write
+
 concurrency:
   group: lightdemen-build-${{ github.ref }}
   cancel-in-progress: true
@@ -76,3 +79,17 @@ jobs:
           name: light-demen-apk
           path: LightDemen/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Publish GitHub release with APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(find LightDemen/app/build/outputs/apk/release -name "*.apk" -type f | head -1)
+          TAG="lightdemen-v0.1.0"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "Light Demen v0.1.0" \
+              --notes "C++17 + Vulkan 1.0 model viewer. Import FBX, OBJ, STL, GLB, GLTF, PLY, DAE, 3DS, OFF and X models. Solid / Material / Render modes." \
+              --prerelease
+          fi
+          gh release upload "$TAG" "$APK#Light-Demen-v0.1.0.apk" --repo "$GITHUB_REPOSITORY" --clobber
