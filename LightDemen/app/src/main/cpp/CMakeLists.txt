@@ -57,7 +57,9 @@ function(add_ld_shader NAME SRC_FILE)
     add_custom_command(
         OUTPUT "${OUT_HEADER}"
         COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.0 "${SHADER_SRC_DIR}/${SRC_FILE}" -o "${OUT_SPV}"
-        COMMAND "${XXD_EXECUTABLE}" -i -n "${NAME}_spv" "${OUT_SPV}" "${OUT_HEADER}"
+        # Older xxd builds (Ubuntu 22.04) lack -n, so run inside the output dir
+        # and let the file name define the generated C array name.
+        COMMAND "${CMAKE_COMMAND}" -E chdir "${SHADER_GEN_DIR}" "${XXD_EXECUTABLE}" -i "${NAME}.spv" "${NAME}_spv.h"
         DEPENDS "${SHADER_SRC_DIR}/${SRC_FILE}"
         COMMENT "Compiling shader ${SRC_FILE}"
         VERBATIM
