@@ -378,62 +378,45 @@ std::string loadModelFile(const std::string& path, ModelData& out) {
 ModelData buildDemoModel() {
     ModelData out;
 
-    const int segments = 220;
-    const int sides = 22;
-    const float radius = 0.14f;
-    const float twoPi = 6.28318530718f;
-
-    auto curve = [](float t) -> Vec3 {
-        // Trefoil knot.
-        const float r = 0.34f;
-        return Vec3{
-            (std::sin(t) + 2.0f * std::sin(2.0f * t)) * r,
-            (std::cos(t) - 2.0f * std::cos(2.0f * t)) * r,
-            (-std::sin(3.0f * t)) * r
-        };
+    // Default cube: one quad per face, outward normals, CCW winding from outside.
+    struct Face {
+        Vec3 n;
+        Vec3 u;
+        Vec3 v;
     };
+    const Face faces[6] = {
+        {{ 1.0f,  0.0f,  0.0f}, { 0.0f, 0.0f, -1.0f}, {0.0f, 1.0f,  0.0f}}, // +X
+        {{-1.0f,  0.0f,  0.0f}, { 0.0f, 0.0f,  1.0f}, {0.0f, 1.0f,  0.0f}}, // -X
+        {{ 0.0f,  1.0f,  0.0f}, { 1.0f, 0.0f,  0.0f}, {0.0f, 0.0f, -1.0f}}, // +Y
+        {{ 0.0f, -1.0f,  0.0f}, { 1.0f, 0.0f,  0.0f}, {0.0f, 0.0f,  1.0f}}, // -Y
+        {{ 0.0f,  0.0f,  1.0f}, { 1.0f, 0.0f,  0.0f}, {0.0f, 1.0f,  0.0f}}, // +Z
+        {{ 0.0f,  0.0f, -1.0f}, {-1.0f, 0.0f,  0.0f}, {0.0f, 1.0f,  0.0f}}, // -Z
+    };
+    const float cornerU[4] = {-1.0f, 1.0f, 1.0f, -1.0f};
+    const float cornerV[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
 
-    const Vec3 reference = normalize(Vec3{0.31f, 0.15f, 0.94f});
-    out.vertices.reserve(static_cast<size_t>(segments) * sides);
-    out.indices.reserve(static_cast<size_t>(segments) * sides * 6);
-
-    for (int i = 0; i < segments; ++i) {
-        const float u = static_cast<float>(i) / static_cast<float>(segments);
-        const float t = u * twoPi;
-        const float eps = 0.0015f;
-        const Vec3 c = curve(t);
-        const Vec3 tangent = normalize(curve(t + eps) - curve(t - eps));
-        const Vec3 binormal = normalize(cross(tangent, reference));
-        const Vec3 normalDir = normalize(cross(binormal, tangent));
-
-        for (int j = 0; j < sides; ++j) {
-            const float v = static_cast<float>(j) / static_cast<float>(sides);
-            const float phi = v * twoPi;
-            const float cp = std::cos(phi);
-            const float sp = std::sin(phi);
-            const Vec3 n = normalDir * cp + binormal * sp;
-            const Vec3 p = c + n * radius;
-
+    out.vertices.reserve(24);
+    out.indices.reserve(36);
+    for (int f = 0; f < 6; ++f) {
+        const Face& face = faces[f];
+        const Vec3 center = face.n * 0.5f;
+        for (int c = 0; c < 4; ++c) {
+            const Vec3 p = center + face.u * (cornerU[c] * 0.5f) + face.v * (cornerV[c] * 0.5f);
             Vertex vert{};
             vert.pos[0] = p.x; vert.pos[1] = p.y; vert.pos[2] = p.z;
-            vert.normal[0] = n.x; vert.normal[1] = n.y; vert.normal[2] = n.z;
-            vert.uv[0] = u * 5.0f; vert.uv[1] = v;
+            vert.normal[0] = face.n.x; vert.normal[1] = face.n.y; vert.normal[2] = face.n.z;
+            vert.uv[0] = cornerU[c] * 0.5f + 0.5f;
+            vert.uv[1] = cornerV[c] * 0.5f + 0.5f;
             vert.color[0] = vert.color[1] = vert.color[2] = vert.color[3] = 1.0f;
             out.vertices.push_back(vert);
         }
-    }
-
-    for (int i = 0; i < segments; ++i) {
-        const int ni = (i + 1) % segments;
-        for (int j = 0; j < sides; ++j) {
-            const int nj = (j + 1) % sides;
-            const uint32_t a = static_cast<uint32_t>(i * sides + j);
-            const uint32_t b = static_cast<uint32_t>(ni * sides + j);
-            const uint32_t c = static_cast<uint32_t>(i * sides + nj);
-            const uint32_t d = static_cast<uint32_t>(ni * sides + nj);
-            out.indices.push_back(a); out.indices.push_back(b); out.indices.push_back(c);
-            out.indices.push_back(c); out.indices.push_back(b); out.indices.push_back(d);
-        }
+        const uint32_t base = static_cast<uint32_t>(f * 4);
+        out.indices.push_back(base + 0);
+        out.indices.push_back(base + 1);
+        out.indices.push_back(base + 2);
+        out.indices.push_back(base + 0);
+        out.indices.push_back(base + 2);
+        out.indices.push_back(base + 3);
     }
 
     SubmeshData sm;
@@ -444,15 +427,12 @@ ModelData buildDemoModel() {
     out.meshCount = 1;
 
     MaterialData mat;
-    mat.baseColor[0] = 1.0f;
-    mat.baseColor[1] = 0.46f;
-    mat.baseColor[2] = 0.10f;
+    mat.baseColor[0] = 0.86f;
+    mat.baseColor[1] = 0.87f;
+    mat.baseColor[2] = 0.90f;
     mat.baseColor[3] = 1.0f;
-    mat.roughness = 0.22f;
-    mat.metallic = 0.88f;
-    mat.emissive[0] = 0.035f;
-    mat.emissive[1] = 0.012f;
-    mat.emissive[2] = 0.004f;
+    mat.roughness = 0.55f;
+    mat.metallic = 0.0f;
     out.materials.push_back(mat);
 
     normalizeModel(out);

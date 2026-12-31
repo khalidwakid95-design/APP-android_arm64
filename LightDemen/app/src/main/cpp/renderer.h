@@ -231,6 +231,7 @@ private:
     float yaw_ = kDefaultYaw;
     float pitch_ = kDefaultPitch;
     float distance_ = kDefaultDistance;
+    bool autoFit_ = true;
     float targetX_ = 0.0f;
     float targetY_ = 0.72f;
     float targetZ_ = 0.0f;

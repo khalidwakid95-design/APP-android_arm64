@@ -1561,6 +1561,13 @@ void Renderer::updateFrameUbo(int frame, float dt) {
     mat4LookAt(eye, target, Vec3{0.0f, 1.0f, 0.0f}, view);
 
     const float aspect = static_cast<float>(swapExtent_.width) / static_cast<float>(std::max(swapExtent_.height, 1u));
+    // Keep the model framed on portrait screens: the default vertical FOV is
+    // narrow horizontally, so pull the camera back until the model fits.
+    if (autoFit_) {
+        const float halfTan = std::tan(0.66f * 0.5f);
+        const float fitAspect = clampf(aspect, 0.2f, 1.0f);
+        distance_ = clampf(1.45f / (halfTan * fitAspect), 2.2f, 11.0f);
+    }
     float projection[16];
     mat4Perspective(0.66f, aspect, 0.05f, 120.0f, projection);
 
@@ -2070,6 +2077,7 @@ void Renderer::orbit(float dxPixels, float dyPixels) {
 void Renderer::zoom(float scale) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (scale > 0.0f) {
+        autoFit_ = false;
         distance_ = clampf(distance_ / scale, 1.25f, 11.0f);
     }
 }
@@ -2097,6 +2105,7 @@ void Renderer::resetCamera() {
     yaw_ = kDefaultYaw;
     pitch_ = kDefaultPitch;
     distance_ = kDefaultDistance;
+    autoFit_ = true;
     targetX_ = 0.0f;
     targetY_ = 0.72f;
     targetZ_ = 0.0f;

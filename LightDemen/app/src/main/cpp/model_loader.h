@@ -43,7 +43,7 @@ struct ModelData {
     uint32_t meshCount = 0;
 };
 
-// Builds the built-in demo model (a metallic torus knot). Never fails.
+// Builds the built-in default model (a simple unit cube). Never fails.
 ModelData buildDemoModel();
 
 // Loads FBX / OBJ / STL / GLB / GLTF / PLY / DAE / 3DS / OFF / X files via Assimp.

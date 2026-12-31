@@ -85,11 +85,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           APK=$(find LightDemen/app/build/outputs/apk/release -name "*.apk" -type f | head -1)
-          TAG="lightdemen-v0.1.0"
+          TAG="lightdemen-v0.1.1"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "Light Demen v0.1.0" \
-              --notes "C++17 + Vulkan 1.0 model viewer. Import FBX, OBJ, STL, GLB, GLTF, PLY, DAE, 3DS, OFF and X models. Solid / Material / Render modes." \
+              --title "Light Demen v0.1.1" \
+              --notes "Simple fullscreen C++17 + Vulkan 1.0 viewport with a default cube. Drag to orbit, pinch to zoom, two fingers to pan." \
               --prerelease
           fi
-          gh release upload "$TAG" "$APK#Light-Demen-v0.1.0.apk" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
