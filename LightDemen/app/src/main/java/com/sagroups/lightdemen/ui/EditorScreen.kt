@@ -206,7 +206,7 @@ fun EditorScreen(engineSummary: String) {
         busyLabel = "Loading model…"
         delay(40)
         val loaded = withContext(Dispatchers.IO) { loadInitialModel(context) }
-        applyModelStats(loaded.result, loaded.title, loaded.format)
+        loaded.result?.let { applyModelStats(it, loaded.title, loaded.format) }
         busy = false
         if (loaded.note != null) snackbar = loaded.note
     }
@@ -620,7 +620,7 @@ private fun ViewportBox(
 // ---------------------------------------------------------------------------
 
 private data class InitialLoad(
-    val result: ModelLoadResult,
+    val result: ModelLoadResult.Success?,
     val title: String,
     val format: String,
     val note: String?
@@ -658,7 +658,7 @@ private fun loadInitialModel(context: Context): InitialLoad {
         InitialLoad(demo, "Torus Knot", "DEMO", null)
     } else {
         val message = (demo as? ModelLoadResult.Failure)?.message ?: "Demo model could not be loaded"
-        InitialLoad(demo, "Torus Knot", "DEMO", message)
+        InitialLoad(null, "Torus Knot", "DEMO", message)
     }
 }
 

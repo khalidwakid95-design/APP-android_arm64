@@ -122,7 +122,7 @@ fun LdIcon(
                     val end = Math.toRadians((start + sweep).toDouble())
                     val ex = 0.50f + 0.32f * cos(end).toFloat()
                     val ey = 0.50f + 0.32f * sin(end).toFloat()
-                    val dir = if (sweep > 0) 1.0 else -1.0
+                    val dir = if (sweep > 0) 1.0f else -1.0f
                     val tx = -sin(end).toFloat() * dir
                     val ty = cos(end).toFloat() * dir
                     val back = 0.20f
@@ -175,7 +175,7 @@ fun LdIcon(
             }
 
             LdIcon.Check -> {
-                poly(listOf(0.20f, 0.54f, 0.42f, 0.76f, 0.82f, 0.26f))
+                poly(listOf(0.20f to 0.54f, 0.42f to 0.76f, 0.82f to 0.26f))
             }
         }
     }
