@@ -1,0 +1,78 @@
+name: Build Light Demen APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/lightdemen-build.yml'
+      - 'LightDemen/**'
+
+concurrency:
+  group: lightdemen-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK command line tools
+        run: |
+          mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
+          wget -q "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -O /tmp/cmdline-tools.zip
+          unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools/latest/"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+
+      - name: Install Android SDK packages (platform 34, build-tools, NDK r26, CMake)
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+
+      - name: Install shader toolchain (glslangValidator and xxd)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq glslang-tools xxd || sudo apt-get install -y -qq glslang-tools vim-common
+          which glslangValidator xxd
+          glslangValidator --version | head -2 || true
+
+      - name: Cache Gradle home
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: lightdemen-gradle-${{ hashFiles('LightDemen/**/*.gradle', 'LightDemen/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: lightdemen-gradle-
+
+      - name: Build release APK (Vulkan C++ engine + Assimp + Compose UI)
+        working-directory: LightDemen
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK contents
+        run: |
+          APK=$(find LightDemen/app/build/outputs/apk/release -name "*.apk" -type f | head -1)
+          test -n "$APK"
+          echo "Built APK: $APK"
+          ls -lh "$APK"
+          sha256sum "$APK"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -E "^package:|sdkVersion|targetSdkVersion|native-code|application-label" || true
+          unzip -l "$APK" | grep -E "liblightdemen.so|libc\+\+_static.so|classes.dex" | head -10
+          echo "APK_PATH=$APK" >> $GITHUB_ENV
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: light-demen-apk
+          path: LightDemen/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

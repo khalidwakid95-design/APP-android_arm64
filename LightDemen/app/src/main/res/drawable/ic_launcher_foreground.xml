@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- soft radial glow -->
+    <path
+        android:fillColor="#1FFFBF6A"
+        android:pathData="M54,20 L86,54 L54,88 L22,54 Z" />
+    <!-- stylized light prism / gem -->
+    <path
+        android:fillColor="#FFB454"
+        android:pathData="M54,24 L80,44 L54,82 L28,44 Z" />
+    <path
+        android:fillColor="#FFD79A"
+        android:pathData="M54,24 L80,44 L54,54 Z" />
+    <path
+        android:fillColor="#5FD6E8"
+        android:pathData="M54,54 L80,44 L54,82 Z" />
+    <path
+        android:fillColor="#FF7D9C"
+        android:pathData="M54,54 L28,44 L54,82 Z" />
+    <path
+        android:fillColor="#0B1018"
+        android:fillAlpha="0.85"
+        android:pathData="M54,32 L70,44 L54,66 L38,44 Z" />
+    <path
+        android:fillColor="#FFF4E3"
+        android:pathData="M54,38 L64,44 L54,56 L44,44 Z" />
+</vector>
